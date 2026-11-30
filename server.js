@@ -6409,9 +6409,19 @@ async function sfmsGetMechanics() {
     spreadsheetId: SFMS_SHEET_ID,
     range: `'${SFMS_MECHANICS_TAB}'!A2:C`
   });
-  return (result.data.values || [])
+  const own = (result.data.values || [])
     .filter(r => r[0])
     .map(r => ({ name: r[0], mobile: r[1] || '', zone: r[2] || '' }));
+  // Bahar ke Mechanics (client 2026-11-30: "complaints assign process me show nahi ho rahe") — the active ones join
+  // the list as "Name (bahar)", zone "Bahar — City". They have no login: Solve / OTP is done by that step's doers / PC.
+  const [out] = await db.query('SELECT name, mobile, city FROM outside_mechanics WHERE active=1 ORDER BY city, name')
+    .catch(e => { if (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_FIELD_ERROR') return [[]]; throw e; });
+  const ownKeys = new Set(own.map(m => String(m.name).trim().toLowerCase()));
+  out.forEach(m => {
+    const name = `${String(m.name || '').trim()} (bahar)`;
+    if (m.name && !ownKeys.has(name.toLowerCase())) own.push({ name, mobile: m.mobile || '', zone: `Bahar — ${m.city || ''}`.trim(), outside: true });
+  });
+  return own;
 }
 async function sfmsSetMechanicMobile(name, mobile) {
   const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
@@ -7070,8 +7080,12 @@ async function readO2dOrdersFromSheet() {
         // whole order (see the order-level cancel logic below).
         products: group.map(l => ({ row: l.row, orderId: l.orderId, productName: l.productName, rate: l.rate, qty: l.qty, isSample: l.isSample, currentStep: l.currentStep, cancelled: l.cancelled, cancelledStepLabel: l.cancelledStepLabel, availability: (l.steps[1] && l.steps[1].status) || '' }))
       };
+      // Steps after Good Check: only the lines still going (client 2026-11-30, Ord-0552 "step 3, 4, 5 skipped" —
+      // one item Not Available at Good Check never gets those steps, so with it counted every later step looked
+      // undone while the order had moved on). Up to Good Check every line counts, as before.
+      const goingLines = group.filter(l => !(l.cancelled && l.currentStep === 1));
       o.steps = O2D_STEPS.map((sd, idx) => {
-        const lineSteps = group.map(l => l.steps[idx]);
+        const lineSteps = (idx > 1 && goingLines.length ? goingLines : group).map(l => l.steps[idx]);
         const allDone = lineSteps.every(s => s.status);
         const actuals = lineSteps.map(s => s.actual).filter(Boolean).sort();
         const step = {

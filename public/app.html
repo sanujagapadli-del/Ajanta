@@ -12598,7 +12598,8 @@ function onSfmsZoneChange(row) {
   // is blank for most existing entries) stays selectable for every zone,
   // instead of disappearing entirely just because zone data hasn't been
   // filled in for them yet — only a mechanic with a DIFFERENT zone set is excluded.
-  const filtered = zone ? sfmsMechanicsList.filter(m => !sfmsMechanicZones[m] || sfmsMechanicZones[m] === zone) : sfmsMechanicsList;
+  // Bahar ke Mechanics (zone 'Bahar — City', client 2026-11-30) show for every zone — they're picked by city.
+  const filtered = zone ? sfmsMechanicsList.filter(m => !sfmsMechanicZones[m] || sfmsMechanicZones[m] === zone || /^Bahar/.test(sfmsMechanicZones[m])) : sfmsMechanicsList;
   mechSel.innerHTML = `<option value="">-- Mechanic Name --</option>` +
     filtered.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') + ddAddNewOpt();
 }
