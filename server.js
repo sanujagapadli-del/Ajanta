@@ -18261,6 +18261,25 @@ const EMP_FIELDS = {
 const EMP_DOC_TYPES = ['Aadhaar Card', 'PAN Card', 'Photo', 'Resume / CV', 'Offer / Appointment Letter', 'Bank Passbook / Cheque',
   'Education Certificate', 'Experience / Relieving Letter', 'Driving Licence', 'Police Verification', 'Other'];
 const EMP_REQUIRED_DOCS = ['Aadhaar Card', 'PAN Card', 'Photo', 'Bank Passbook / Cheque'];
+// Details every employee must have, each with a check that it was filled properly — not just typed something
+// (client video 2026-12-01: "alternate number, father ka naam, father ka number nahi dala — kuch bhi bhar diya;
+// pata lage kisne kya nahi dala"). Returns the labels missing / wrong for one employee.
+const empDigits = v => String(v || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+const EMP_REQUIRED_FIELDS = [
+  ['joining_date', 'Joining date', v => !!v],
+  ['dob', 'DOB', v => !!v],
+  ['father_name', "Father's name", v => String(v || '').replace(/[^a-zA-Z\u0900-\u097F]/g, '').length >= 3],
+  ['alt_phone', 'Alternate number', (v, u) => empDigits(v).length === 10 && empDigits(v) !== empDigits(u.phone)],
+  ['emergency_phone', 'Ghar / father ka number', (v, u, pr) => empDigits(v).length === 10 && empDigits(v) !== empDigits(u.phone) && empDigits(v) !== empDigits(pr.alt_phone)],
+  ['current_address', 'Address', v => String(v || '').trim().length >= 10],
+  ['aadhaar_no', 'Aadhaar no.', v => empDigits(v).length === 12],
+  ['bank_account', 'Bank account no.', v => empDigits(v).length >= 8],
+  ['bank_ifsc', 'IFSC', v => /^[A-Z]{4}0[A-Z0-9]{6}$/i.test(String(v || '').trim())]
+];
+function empMissingFields(u, pr) {
+  pr = pr || {};
+  return EMP_REQUIRED_FIELDS.filter(([k, , ok]) => !ok(pr[k], u, pr)).map(([, label]) => label);
+}
 
 async function ensureEmployeeTables() {
   await db.query(`
@@ -18329,9 +18348,9 @@ app.get('/api/employees', requireAuth, async (req, res) => {
       db.query("SELECT user_id, status, SUM(days) AS days, COUNT(*) AS n FROM leave_requests WHERE end_date >= ? GROUP BY user_id, status", [yearStart]),
       db.query("SELECT user_id, DATE_FORMAT(time_in,'%H:%i') AS time_in, DATE_FORMAT(time_out,'%H:%i') AS time_out FROM attendance WHERE date=?", [today]),
       viewer ? db.query('SELECT user_id, monthly_salary, km_rate, o2d_names FROM salesman_profiles') : Promise.resolve([[]]),
-      full ? db.query('SELECT * FROM employee_profiles') : Promise.resolve([[]])
+      db.query('SELECT * FROM employee_profiles') // every list: which details are missing (values only with full)
     ])));
-    const profBy = {};
+    const profBy = {}, profRaw = Object.fromEntries(profs.map(pr => [pr.user_id, pr]));
     profs.forEach(pr => { const o = {}; Object.keys(EMP_FIELDS).forEach(k => { o[k] = pr[k] == null ? '' : (EMP_FIELDS[k] === 'date' ? empYmd(pr[k]) : String(pr[k])); }); profBy[pr.user_id] = o; });
     const salFull = Object.fromEntries(sal.map(s => [s.user_id, s]));
     const docsBy = {}, leaveBy = {};
@@ -18347,7 +18366,7 @@ app.get('/api/employees', requireAuth, async (req, res) => {
         return {
           id: u.id, name: u.name, email: u.email, phone: u.phone || '', department: u.department || '', role: u.role || '',
           active: !!+u.is_active, photo: userPhotoUrl(u), designation: u.designation || '', joiningDate: u.joining_date || '', dob: u.dob || '',
-          docs: have.size, missingDocs: EMP_REQUIRED_DOCS.filter(t => !have.has(t)),
+          docs: have.size, missingDocs: EMP_REQUIRED_DOCS.filter(t => !have.has(t)), missingFields: empMissingFields(u, profRaw[u.id]),
           leaveDays: (leaveBy[u.id] || {}).approved || 0, leavePending: (leaveBy[u.id] || {}).pending || 0,
           today: attBy[u.id] ? { in: attBy[u.id].time_in || '', out: attBy[u.id].time_out || '' } : null,
           ...(viewer ? { salary: salBy[u.id] ?? null } : {}),

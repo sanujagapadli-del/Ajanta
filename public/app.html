@@ -8696,8 +8696,13 @@ function empTenure(joining, today) {
 }
 
 // Search / department / inactive filters shared by the list and the CSV.
+// Click "Documents incomplete" / "Details incomplete" = only those people, with what's missing (client video 2026-12-01).
+let empIssue = '';
+function empSetIssue(k) { empIssue = empIssue === k ? '' : k; renderEmployees(); }
 function empFilterRows(list) {
   const q = document.getElementById('empSearch').value.trim().toLowerCase();
+  if (empIssue === 'docs') list = list.filter(e => e.missingDocs.length);
+  if (empIssue === 'fields') list = list.filter(e => (e.missingFields || []).length);
   const dept = document.getElementById('empDept').value;
   const showInactive = document.getElementById('empInactive').checked;
   return list.filter(e => (showInactive || e.active) && (!dept || e.department === dept) &&
@@ -8710,18 +8715,19 @@ function renderEmployees() {
   const rows = empFilterRows(d.employees);
   const month = d.today.slice(5, 7);
   const bdays = all.filter(e => e.dob && e.dob.slice(5, 7) === month);
-  const card = (label, value, sub, color) => `<div style="background:var(--surface);border:1.5px solid var(--gray-200);border-radius:14px;padding:12px 16px;flex:1;min-width:140px">
+  const card = (label, value, sub, color, issue) => `<div ${issue ? `onclick="empSetIssue('${issue}')" title="Click — sirf inhe dikhao (dobara click = sab)"` : ''} style="background:var(--surface);border:${empIssue && empIssue === issue ? '2px solid var(--color-primary)' : '1.5px solid var(--gray-200)'};border-radius:14px;padding:12px 16px;flex:1;min-width:140px${issue ? ';cursor:pointer' : ''}">
     <div style="font-size:11px;font-weight:700;color:var(--gray-400);text-transform:uppercase;letter-spacing:.4px">${label}</div>
     <div style="font-size:22px;font-weight:800;color:${color || 'var(--gray-900)'}">${value}</div><div style="font-size:11.5px;color:var(--gray-500)">${sub || ''}</div></div>`;
   document.getElementById('empCards').innerHTML =
     card('Employees', all.length, `${all.filter(e => e.today && e.today.in).length} aaj present`) +
-    card('Documents incomplete', all.filter(e => e.missingDocs.length).length, 'Aadhaar / PAN / Photo / Bank', all.some(e => e.missingDocs.length) ? 'var(--color-warning-text)' : 'var(--color-success-text)') +
+    card('Documents incomplete', all.filter(e => e.missingDocs.length).length, `Aadhaar / PAN / Photo / Bank · ${empIssue === 'docs' ? 'sab dikhao ✕' : 'click = kaun'}`, all.some(e => e.missingDocs.length) ? 'var(--color-warning-text)' : 'var(--color-success-text)', 'docs') +
+    card('Details incomplete', all.filter(e => (e.missingFields || []).length).length, `Father, alt. / ghar ka number, address, bank… · ${empIssue === 'fields' ? 'sab dikhao ✕' : 'click = kaun'}`, all.some(e => (e.missingFields || []).length) ? 'var(--color-warning-text)' : 'var(--color-success-text)', 'fields') +
     card('Leave pending', all.reduce((s, e) => s + e.leavePending, 0), 'approve: Attendance → Leave') +
     card('🎂 Birthdays this month', bdays.length, bdays.map(e => `${esc(e.name.split(' ')[0])} ${e.dob.slice(8, 10)}`).join(', ') || '—');
   const list = document.getElementById('empList');
   if (!rows.length) { list.innerHTML = '<div class="empty">Koi employee nahi mila.</div>'; return; }
   list.innerHTML = `<table style="width:100%">
-    <thead><tr><th>Employee</th><th>Department</th><th>Phone</th><th>Joining</th><th>Aaj</th><th>Leave (${d.today.slice(0, 4)})</th><th>Documents</th>${d.viewer ? '<th>Salary</th>' : ''}</tr></thead>
+    <thead><tr><th>Employee</th><th>Department</th><th>Phone</th><th>Joining</th><th>Aaj</th><th>Leave (${d.today.slice(0, 4)})</th><th>Documents / Details</th>${d.viewer ? '<th>Salary</th>' : ''}</tr></thead>
     <tbody>${rows.map(e => `<tr onclick="openEmployee(${e.id})" style="cursor:pointer;${e.active ? '' : 'opacity:.55'}">
       <td><div style="display:flex;align-items:center;gap:10px">${empAvatar(e, 34)}<div><div style="font-weight:700;color:var(--gray-900)">${esc(e.name)}${e.active ? '' : ' <span style="font-size:10.5px;color:var(--color-danger)">inactive</span>'}</div><div style="font-size:11.5px;color:var(--gray-500)">${esc(e.designation || e.role || '—')}</div></div></div></td>
       <td>${esc(e.department || '—')}</td>
@@ -8729,7 +8735,7 @@ function renderEmployees() {
       <td>${e.joiningDate ? `${esc(fmtDateDMY(e.joiningDate))}<div style="font-size:11px;color:var(--gray-400)">${esc(empTenure(e.joiningDate, d.today))}</div>` : '<span style="color:var(--gray-400)">—</span>'}</td>
       <td>${e.today && e.today.in ? `<span style="color:var(--color-success-text);font-weight:700">● ${esc(e.today.in)}</span>${e.today.out ? ` – ${esc(e.today.out)}` : ''}` : '<span style="color:var(--gray-400)">—</span>'}</td>
       <td>${e.leaveDays ? `${e.leaveDays} din` : '0'}${e.leavePending ? ` <span style="font-size:11px;color:var(--color-warning-text);font-weight:700">· ${e.leavePending} pending</span>` : ''}</td>
-      <td>${e.missingDocs.length ? `<span style="color:var(--color-warning-text);font-weight:700" title="Missing: ${esc(e.missingDocs.join(', '))}">⚠ ${e.missingDocs.length} missing</span>` : '<span style="color:var(--color-success-text);font-weight:700">✓ complete</span>'}<div style="font-size:11px;color:var(--gray-400)">${e.docs} type${e.docs === 1 ? '' : 's'} uploaded</div></td>
+      <td>${empIssue && (empIssue === 'docs' ? e.missingDocs : e.missingFields || []).length ? `<div style="font-size:11.5px;font-weight:700;color:var(--color-warning-text);white-space:normal;max-width:260px">⚠ ${esc((empIssue === 'docs' ? e.missingDocs : e.missingFields).join(', '))}</div>` : ''}${(e.missingFields || []).length && empIssue !== 'fields' ? `<div style="font-size:11px;color:var(--color-warning-text)" title="Details baaki / galat: ${esc(e.missingFields.join(', '))}">⚠ ${e.missingFields.length} detail baaki</div>` : ''}${e.missingDocs.length ? `<span style="color:var(--color-warning-text);font-weight:700" title="Missing: ${esc(e.missingDocs.join(', '))}">⚠ ${e.missingDocs.length} missing</span>` : '<span style="color:var(--color-success-text);font-weight:700">✓ complete</span>'}<div style="font-size:11px;color:var(--gray-400)">${e.docs} type${e.docs === 1 ? '' : 's'} uploaded</div></td>
       ${d.viewer ? `<td>${e.salary != null ? inr(e.salary) : '<span style="color:var(--gray-400)">—</span>'}</td>` : ''}
     </tr>`).join('')}</tbody></table>`;
 }
