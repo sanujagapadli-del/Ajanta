@@ -22798,18 +22798,19 @@ function mecaOpenBench() {
   const th = 'padding:8px 10px;font-size:11px;font-weight:800;background:var(--gray-50);border-bottom:1px solid var(--gray-200);white-space:nowrap;color:var(--gray-600)';
   const td = 'padding:7px 10px;border-bottom:1px solid var(--gray-100)';
   const stL = 'position:sticky;left:0;z-index:1;background:var(--surface);', stR = 'position:sticky;right:0;z-index:1;background:var(--surface);';
-  vrlModal('mecaBenchModal', `${scotModalHead('mecaBenchModal', '🎯 Benchmark — Target (company) aur Commit (salesman)')}
-    <div style="font-size:12.5px;color:var(--gray-500);margin-bottom:10px">Har metric me <b>Target</b> (company ka) aur <b>Commit</b> (salesman ne kaha) — khaali = nahi. MECA ka minus % Target se banta hai, Target khaali ho to Commit se. <b>Period</b> = count / ₹ wale target din, hafte (6 din) ya mahine (26 din) ke hain — % aur average waise hi. MECA me Target / Actual / Gap aayega — target se upar <b style="color:var(--color-success-text)">hara</b>, 70–100% <b style="color:var(--color-warning-text)">peela</b>, 70% se kam <b style="color:var(--color-danger)">laal</b>. Har section ka Score usi ke benchmark se banta hai.</div>
+  vrlModal('mecaBenchModal', `${scotModalHead('mecaBenchModal', '🎯 Benchmark — Commit (salesman) + Sales Target')}
+    <div style="font-size:12.5px;color:var(--gray-500);margin-bottom:10px">Har metric me salesman ka <b>Commit</b>; company ka <b>Target sirf Sales (Order Value ₹)</b> ka — khaali = nahi. <b>Period</b> = count / ₹ wale target din, hafte (6 din) ya mahine (26 din) ke hain — % aur average waise hi. MECA me Target / Actual / Gap aayega — target se upar <b style="color:var(--color-success-text)">hara</b>, 70–100% <b style="color:var(--color-warning-text)">peela</b>, 70% se kam <b style="color:var(--color-danger)">laal</b>. Har section ka Score usi ke benchmark se banta hai.</div>
     <div style="overflow:auto;flex:1;border:1px solid var(--gray-200);border-radius:12px"><table style="width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px">
       <thead style="position:sticky;top:0;z-index:2">
-        <tr><th rowspan="3" style="${th};${stL}z-index:3;text-align:left">Naam</th><th rowspan="3" style="${th}">Period</th>
-          ${G.map(([t, c, ks]) => `<th colspan="${ks.length * 2}" style="${th};text-align:center;color:${c};border-left:2px solid var(--gray-200);border-top:3px solid ${c}">${t}</th>`).join('')}<th rowspan="3" style="${th};${stR}z-index:3"></th></tr>
-        <tr>${G.map(([, , ks]) => ks.map((k, i) => `<th colspan="2" style="${th};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}">${lab[k]}${MECA_COUNT_KEYS.includes(k) ? '<div style="font-weight:500;color:var(--gray-400)">/ period</div>' : ''}</th>`).join('')).join('')}</tr>
-        <tr>${G.map(([, , ks]) => ks.map((k, i) => `<th style="${th};text-align:center;color:var(--color-primary);${i ? '' : 'border-left:2px solid var(--gray-200);'}">Target</th><th style="${th};text-align:center">Commit</th>`).join('')).join('')}</tr>
+        <tr><th rowspan="2" style="${th};${stL}z-index:3;text-align:left">Naam</th><th rowspan="2" style="${th}">Period</th>
+          <th rowspan="2" style="${th};text-align:center;color:var(--color-primary);border-top:3px solid var(--color-primary)">💰 Sales Target ₹<div style="font-weight:500;color:var(--gray-400)">/ period</div></th>
+          ${G.map(([t, c, ks]) => `<th colspan="${ks.length}" style="${th};text-align:center;color:${c};border-left:2px solid var(--gray-200);border-top:3px solid ${c}">${t}</th>`).join('')}<th rowspan="2" style="${th};${stR}z-index:3"></th></tr>
+        <tr>${G.map(([, , ks]) => ks.map((k, i) => `<th style="${th};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}">${lab[k]}${MECA_COUNT_KEYS.includes(k) ? '<div style="font-weight:500;color:var(--gray-400)">/ period</div>' : ''}</th>`).join('')).join('')}</tr>
       </thead><tbody>
       ${people.map(([id, name]) => `<tr><td style="${td};${stL}font-weight:700;white-space:nowrap">${esc(name)}</td>
         <td style="${td}"><select data-u="${id}" data-k="period" style="padding:6px;border:1px solid var(--gray-200);border-radius:6px">${[['day', 'Din'], ['week', 'Hafta'], ['month', 'Mahina']].map(([v, l]) => `<option value="${v}" ${((B[id] || {}).period || 'day') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
-        ${G.map(([, , ks]) => ks.map((k, i) => `<td style="${td};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}"><input type="number" min="0" step="any" data-u="${id}" data-k="t_${k}" value="${(B[id] || {})['t_' + k] || ''}" title="Target" style="width:76px;padding:6px;border:1.5px solid #9ec5fe;border-radius:6px;text-align:center;background:#f3f8ff"/></td><td style="${td};text-align:center"><input type="number" min="0" step="any" data-u="${id}" data-k="${k}" value="${(B[id] || {})[k] || ''}" title="Commit" style="width:76px;padding:6px;border:1px solid var(--gray-200);border-radius:6px;text-align:center"/></td>`).join('')).join('')}
+        <td style="${td};text-align:center"><input type="number" min="0" step="any" data-u="${id}" data-k="t_value" value="${(B[id] || {}).t_value || ''}" title="Sales Target ₹ (Order Value)" style="width:96px;padding:6px;border:1.5px solid #9ec5fe;border-radius:6px;text-align:center;background:#f3f8ff"/></td>
+        ${G.map(([, , ks]) => ks.map((k, i) => `<td style="${td};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}"><input type="number" min="0" step="any" data-u="${id}" data-k="${k}" value="${(B[id] || {})[k] || ''}" style="width:84px;padding:6px;border:1px solid var(--gray-200);border-radius:6px;text-align:center"/></td>`).join('')).join('')}
         <td style="${td};${stR}"><button class="btn btn-sm btn-primary" onclick="mecaSaveBench(${id},this)">Save</button></td></tr>`).join('')}</tbody></table></div>`);
   const md = document.querySelector('#mecaBenchModal .modal');
   if (md) md.style.cssText += ';width:96vw;max-width:96vw;height:92dvh;display:flex;flex-direction:column;overflow:hidden';
@@ -22913,8 +22914,8 @@ function renderMeca() {
     callValue: r => r.callValue, callAvg: r => r.callOrders && r.callValue ? r.callValue / r.callOrders : null
   };
   const BENCH_OF = { scotCalls: 'calls', scotConv: 'callConv', scotValue: 'callValue', scotAvg: 'callAvg' }; // SCOT columns ← the calling benchmarks
-  // Target (company) if set, else the salesman's commit (client video 2026-11-27).
-  const tgt = (k0, r, b) => { const k = BENCH_OF[k0] || k0, v = b && (b['t_' + k] || b[k]); return !v ? null : MECA_COUNT_KEYS.includes(k) ? v * days(r) / (MECA_PERIOD_DAYS[b.period] || 1) : v; };
+  // Order Value ₹ = the company's Sales Target; every other metric = the salesman's commit (client 2026-12-01).
+  const tgt = (k0, r, b) => { const k = BENCH_OF[k0] || k0, v = b && (k === 'value' ? b.t_value : b[k]); return !v ? null : (MECA_COUNT_KEYS.includes(k) || k === 'value') ? v * days(r) / (MECA_PERIOD_DAYS[b.period] || 1) : v; };
   const SC = Object.fromEntries(Object.keys(ACT).map(k => [k, (r, b) => { const a = ACT[k](r), t = tgt(k, r, b); return a == null || !t ? null : scoreOf(a, t); }]));
   const PCT_KEYS = ['conv', 'nbdConv', 'collVsOrder', 'callConv', 'scotConv'], RS_KEYS = ['value', 'avg', 'o2dValue', 'o2dAvg', 'scotValue', 'scotAvg', 'nbdValue', 'nbdAvg', 'coll', 'collAvg', 'callValue', 'callAvg'];
   const tag = (k, v) => v == null ? '—' : PCT_KEYS.includes(k) ? (Math.round(v * 10) / 10) + '%' : (RS_KEYS.includes(k) ? '₹' : '') + fmt(v);
@@ -22943,7 +22944,7 @@ function renderMeca() {
   // Section score with last week's commitment under it, and next week's box — plain text, no symbols (client 2026-10-31).
   const scoreCell = (x, sec) => {
     const sc = x.scores[sec], last = ((cm.map[cm.last] || {})[x.p.id] || {})[sec];
-    const pill = sc == null ? '<span style="color:var(--gray-300)" title="Benchmark nahi bhara">—</span>' : `<b style="font-size:13.5px;color:${band(sc)[1]}" title="Target ka ${sc}% poora">${sc - 100 > 0 ? '+' : ''}${sc - 100}%</b>`;
+    const pill = sc == null ? '<span style="color:var(--gray-300)" title="Benchmark nahi bhara">—</span>' : `<b style="font-size:13.5px;color:${band(sc)[1]}" title="Target ka ${sc}% poora">${Math.min(0, sc - 100)}%</b>`;
     const met = lastWk && last != null && sc != null ? (sc >= last ? ' · <b style="color:var(--color-success-text)">poora</b>' : ' · <b style="color:var(--color-danger)">kam</b>') : '';
     const lastLine = last == null ? '' : `<div style="font-size:10px;color:var(--gray-500);margin-top:3px;white-space:nowrap">commit ${Math.round((last - 100) * 10) / 10}%${met}</div>`;
     return `<td style="${td};text-align:center">${pill}${lastLine}</td>`;
@@ -22979,8 +22980,9 @@ function renderMeca() {
     const a = ACT[k](x.t), t = tgt(k, x.t, x.b);
     const color = t ? band((a || 0) * 100 / t)[1] : a ? 'var(--gray-900)' : 'var(--gray-300)';
     // Minus / plus vs target under the number (client video 2026-11-27: "MECA negative dikhana tha").
-    const dev = t ? Math.round((a || 0) * 100 / t - 100) : null;
-    const devLine = dev == null ? '' : `<div style="font-size:10.5px;font-weight:800;color:${dev < 0 ? 'var(--color-danger)' : 'var(--color-success-text)'}">${dev > 0 ? '+' : ''}${dev}%</div>`;
+    // Always minus (client 2026-12-01: "MECA complete minus mai aayega"): short of target = −x%, met or above = 0%.
+    const dev = t ? Math.min(0, Math.round((a || 0) * 100 / t - 100)) : null;
+    const devLine = dev == null ? '' : `<div style="font-size:10.5px;font-weight:800;color:${dev < 0 ? 'var(--color-danger)' : 'var(--color-success-text)'}">${dev}%</div>`;
     return `<td style="${td};text-align:center;font-weight:700;font-size:13.5px;color:${color}"${t ? ` title="Target ${tag(k, t)}"` : ''}>${tag(k, a)}${devLine}</td>`;
   };
   const GROUPS = [
@@ -27175,6 +27177,37 @@ async function loadAsmp() {
   renderAsmp();
 }
 function asmpSetTab(t) { asmpTab = t; renderAsmp(); }
+// Every number opens what's behind it (client 2026-12-01: "ASMP ki all tables ke numbers ko clickable bnao").
+const asmpL = (html, kind, months, g) => `<a class="asmp-lk" title="Click — kiske / kaunse" onclick="asmpOpen('${kind}','${(months || []).join(',')}','${jsArg(g == null ? '' : String(g))}')">${html}</a>`;
+let _asmpDet = null;
+async function asmpOpen(kind, months, g) {
+  vrlModal('asmpDetailModal', `${scotModalHead('asmpDetailModal', 'Detail')}<div id="asmpDetBody"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>`, 1000);
+  const md = document.querySelector('#asmpDetailModal .modal');
+  if (md) md.style.cssText += ';width:min(1000px,96vw);max-width:96vw';
+  const r = await api(`/api/asmp/detail?fy=${asmpData.fy}&q=${asmpData.q}&kind=${encodeURIComponent(kind)}&m=${encodeURIComponent(months)}&g=${encodeURIComponent(g || '')}`);
+  const box = document.getElementById('asmpDetBody');
+  if (!box) return;
+  if (!r || r.error) { box.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  _asmpDet = r;
+  const money = new Set(r.money || []);
+  const cell = (v, i) => money.has(i) && typeof v === 'number' ? '₹' + v.toLocaleString('en-IN') : typeof v === 'number' ? v.toLocaleString('en-IN') : esc(v == null ? '—' : String(v));
+  const tot = r.rows.length && (r.money || []).length ? `<tr style="font-weight:800;background:#ffff99"><td>Total (${r.rows.length})</td>${r.cols.slice(1).map((_, j) => `<td style="text-align:right">${money.has(j + 1) ? '₹' + r.rows.reduce((a, x) => a + (typeof x[j + 1] === 'number' ? x[j + 1] : 0), 0).toLocaleString('en-IN') : ''}</td>`).join('')}</tr>` : '';
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 10px">
+      <div style="font-size:14px;font-weight:800;color:var(--gray-900)">${esc(r.title)} <span style="font-size:12px;font-weight:600;color:var(--gray-500)">· ${r.rows.length}</span></div>
+      ${r.rows.length ? '<button class="btn btn-outline btn-sm" onclick="asmpDetCsv()">⬇ CSV</button>' : ''}</div>
+    ${r.rows.length ? `<div style="max-height:65vh;overflow:auto;border:1px solid var(--gray-200);border-radius:10px"><table style="width:100%;font-size:12.5px"><thead style="position:sticky;top:0"><tr>${r.cols.map(c => `<th style="text-align:left">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${r.rows.map(x => `<tr>${x.map((v, i) => `<td style="${typeof v === 'number' ? 'text-align:right;' : ''}white-space:${i ? 'nowrap' : 'normal'}">${cell(v, i)}</td>`).join('')}</tr>`).join('')}${tot}</tbody></table></div>`
+      : '<div class="empty">Isme kuch nahi.</div>'}`;
+}
+function asmpDetCsv() {
+  if (!_asmpDet) return;
+  const q = v => { const t = String(v == null ? '' : v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const csv = '\ufeff' + [_asmpDet.cols, ..._asmpDet.rows].map(r => r.map(q).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `asmp-${String(_asmpDet.title).slice(0, 40).replace(/[^\w-]+/g, '-')}.csv`;
+  a.click();
+}
 function renderAsmp() {
   const wrap = document.getElementById('asmpWrap');
   if (!asmpData) return;
@@ -27189,33 +27222,37 @@ function renderAsmp() {
       .asmp-t tr.tot td{background:#ffff99;font-weight:900} .asmp-t td.red{color:#c00000;font-weight:800}
       .asmp-in{width:100%;min-width:56px;box-sizing:border-box;padding:4px 5px;border:1px solid #c9d3e0;border-radius:5px;text-align:right;font-size:12.5px;background:#fffdf0}
       .asmp-note{font-size:11.5px;color:var(--gray-500);margin-top:8px;line-height:1.5}
+      .asmp-lk{cursor:pointer;color:inherit;text-decoration:underline dotted rgba(0,0,0,.35);text-underline-offset:3px} .asmp-lk:hover{color:var(--color-primary)}
     </style>${tabs}<div style="overflow:auto">${body}</div>`;
 }
 // MCAP: the quarter's months + quarter average.
 function asmpMcapHtml() {
-  const d = asmpData, months = d.mcap, done = months.filter(x => x.meetings != null);
-  const prof = m => asmpIn('mcap', m, 'profit');
+  // Q Avg over months with work in them (a month just started isn't counted as zero — client screenshot 2026-12-01).
+  const d = asmpData, months = d.mcap, done = months.filter(x => x.meetings != null && (x.meetings || x.clients));
+  // Profit = Net Profit (O2D GP − Tally expenses), client 2026-12-01.
+  const np = x => x.gp != null && x.exp != null ? x.gp - x.exp : null;
   const sum = (k, list = done) => list.reduce((a, x) => a + (Number(x[k]) || 0), 0), n = Math.max(1, done.length);
   const gpList = done.filter(x => x.gp != null);
-  const profits = done.map(x => prof(x.m)).filter(v => v != null);
+  const profits = done.map(np).filter(v => v != null);
   const avg = { meetings: sum('meetings') / n, clients: sum('clients') / n, revenue: sum('revenue') / n,
     conv: sum('meetings') ? sum('clients') * 100 / sum('meetings') : null, sale: sum('clients') ? sum('revenue') / sum('clients') : null,
     gp: gpList.length ? sum('gp', gpList) / gpList.length : null, gpPct: sum('gpSales', gpList) ? sum('gp', gpList) * 100 / sum('gpSales', gpList) : null,
     profit: profits.length ? profits.reduce((a, v) => a + v, 0) / profits.length : null };
-  const cell = (x, f) => x.meetings == null ? '<td style="color:#999">—</td>' : `<td>${f(x)}</td>`;
-  const row = (label, f, a, cls = '') => `<tr><td class="l ${cls}">${label}</td>${months.map(x => cell(x, f)).join('')}<td class="b"><b>${a}</b></td></tr>`;
+  const cell = (x, f, kind) => x.meetings == null ? '<td style="color:#999">—</td>' : `<td>${kind ? asmpL(f(x), kind, [x.m]) : f(x)}</td>`;
+  const doneM = done.map(x => x.m);
+  const row = (label, f, a, cls = '', kind) => `<tr><td class="l ${cls}">${label}</td>${months.map(x => cell(x, f, kind)).join('')}<td class="b"><b>${kind && doneM.length ? asmpL(a, kind, doneM) : a}</b></td></tr>`;
   return `<table class="asmp-t" style="max-width:900px">
     <thead><tr><th style="text-align:left">Monthly</th>${months.map(x => `<th>${asmpMon(x.m)}</th>`).join('')}<th>Q${d.q} Avg</th></tr></thead>
     <tbody>
-      ${row('No. of Meetings', x => asmpN(x.meetings), asmpN(avg.meetings), 'b')}
-      ${row('Conversion Ratio', x => asmpPct(x.meetings ? x.clients * 100 / x.meetings : null), asmpPct(avg.conv), 'b')}
-      ${row('Clients', x => asmpN(x.clients), asmpN(avg.clients))}
-      ${row('Average Rs Sale', x => asmpRs(x.clients ? x.revenue / x.clients : null), asmpRs(avg.sale), 'b')}
-      ${row('REVENUE', x => asmpRs(x.revenue), asmpRs(avg.revenue))}
-      ${row('<span style="color:#c00000">Margin (G.P.)</span>', x => x.gp == null ? '—' : `${asmpRs(x.gp)}<div style="font-size:11px;color:#555">${asmpPct(x.gpSales ? x.gp * 100 / x.gpSales : null)}</div>`, `${asmpRs(avg.gp)}<div style="font-size:11px;color:#555">${asmpPct(avg.gpPct)}</div>`, 'b')}
-      <tr><td class="l">PROFIT</td>${months.map(x => x.meetings == null ? '<td style="color:#999">—</td>' : `<td>${asmpBox('mcap', x.m, 'profit', '₹ likhein')}</td>`).join('')}<td class="b"><b>${asmpRs(avg.profit)}</b></td></tr>
+      ${row('No. of Meetings', x => asmpN(x.meetings), asmpN(avg.meetings), 'b', 'meetings')}
+      ${row('Conversion Ratio', x => asmpPct(x.meetings ? x.clients * 100 / x.meetings : null), asmpPct(avg.conv), 'b', 'clients')}
+      ${row('Clients', x => asmpN(x.clients), asmpN(avg.clients), '', 'clients')}
+      ${row('Average Rs Sale', x => asmpRs(x.clients ? x.revenue / x.clients : null), asmpRs(avg.sale), 'b', 'clients')}
+      ${row('REVENUE', x => asmpRs(x.revenue), asmpRs(avg.revenue), '', 'bills')}
+      ${row('<span style="color:#c00000">Margin (G.P.)</span>', x => x.gp == null ? '—' : `${asmpRs(x.gp)}<div style="font-size:11px;color:#555">${asmpPct(x.gpSales ? x.gp * 100 / x.gpSales : null)}</div>`, `${asmpRs(avg.gp)}<div style="font-size:11px;color:#555">${asmpPct(avg.gpPct)}</div>`, 'b', 'gp')}
+      ${row('PROFIT', x => np(x) == null ? '—' : `<span style="color:${np(x) < 0 ? '#c00000' : '#111'}">${asmpRs(np(x))}</span><div style="font-size:11px;color:#555">GP − kharcha ${asmpRs(x.exp)}</div>`, asmpRs(avg.profit), '', 'profit')}
     </tbody></table>
-    <div class="asmp-note">Meetings = Beat counter visit + Lead FMS market visit / visit · Clients = jinhe us mahine bill hua (Tally) · Conversion = clients ÷ meetings · Revenue = Tally bikri (bina GST) · Margin = O2D GP (21 Sep 2026 se, sirf jinki laagat pata hai) · Profit = haath se bharein.</div>`;
+    <div class="asmp-note">Meetings = Beat counter visit + Lead FMS market visit / visit · Clients = jinhe us mahine bill hua (Tally) · Conversion = clients ÷ meetings · Revenue = Tally bikri (bina GST) · Margin = O2D GP (21 Sep 2026 se, sirf jinki laagat pata hai) · Profit = Net Profit = GP − Tally kharcha (Gross Profit → Net Profit jaisa) · Q Avg = jin mahino me kaam hua.</div>`;
 }
 // NBD CRR Analysis: each FY month (plan typed, actual from Tally) with a row per quarter.
 function asmpNbdHtml() {
@@ -27223,23 +27260,24 @@ function asmpNbdHtml() {
   const act = x => ({ tOrd: x.tOrd, tRev: x.tRev, nOrd: x.nOrd, nRev: x.nRev, cOrd: x.tOrd - x.nOrd, cRev: x.tRev - x.nRev });
   const pl = m => { const o = {}; ['tOrd', 'tRev', 'cOrd', 'cRev', 'nOrd', 'nRev'].forEach(k => { o[k] = P(m, k); }); return o; };
   const pct = (a, b) => a != null && b ? a * 100 / b : null;
-  const cells = (p, a, edit, m) => {
+  const KIND = { tOrd: 'bills', tRev: 'bills', cOrd: 'crr', cRev: 'crr', nOrd: 'nbd', nRev: 'nbd' };
+  const cells = (p, a, edit, m, ms) => {
     const box = k => edit ? `<td>${asmpBox('nbdcrr', m, k, '')}</td>` : `<td>${k.endsWith('Rev') ? asmpRs(p[k]) : asmpN(p[k])}</td>`;
-    const A = k => `<td class="b">${k.endsWith('Rev') ? asmpRs(a[k]) : asmpN(a[k])}</td>`;
-    const pc = (x, y, cls = '') => `<td class="${cls}">${asmpPct(pct(x, y))}</td>`;
+    const A = k => `<td class="b">${asmpL(k.endsWith('Rev') ? asmpRs(a[k]) : asmpN(a[k]), KIND[k], ms)}</td>`;
+    const pc = (x, y, cls = '', kind) => `<td class="${cls}">${kind ? asmpL(asmpPct(pct(x, y)), kind, ms) : asmpPct(pct(x, y))}</td>`;
     return box('tOrd') + A('tOrd') + box('tRev') + A('tRev')
-      + box('cOrd') + A('cOrd') + box('cRev') + A('cRev') + pc(p.cOrd, p.tOrd) + pc(a.cOrd, a.tOrd, 'b') + pc(p.cRev, p.tRev) + pc(a.cRev, a.tRev, 'b')
-      + box('nOrd') + A('nOrd') + box('nRev') + A('nRev') + pc(p.nOrd, p.tOrd) + pc(a.nOrd, a.tOrd, 'b') + pc(p.nRev, p.tRev) + pc(a.nRev, a.tRev, 'b');
+      + box('cOrd') + A('cOrd') + box('cRev') + A('cRev') + pc(p.cOrd, p.tOrd) + pc(a.cOrd, a.tOrd, 'b', 'crr') + pc(p.cRev, p.tRev) + pc(a.cRev, a.tRev, 'b', 'crr')
+      + box('nOrd') + A('nOrd') + box('nRev') + A('nRev') + pc(p.nOrd, p.tOrd) + pc(a.nOrd, a.tOrd, 'b', 'nbd') + pc(p.nRev, p.tRev) + pc(a.nRev, a.tRev, 'b', 'nbd');
   };
   const addUp = list => { const o = {}; list.forEach(x => Object.entries(x).forEach(([k, v]) => { if (v != null) o[k] = (o[k] || 0) + v; })); return o; };
-  let html = '', qa = [], qp = [];
+  let html = '', qa = [], qp = [], qm = [];
   rows.forEach((x, i) => {
     const a = act(x), p = pl(x.m);
-    qa.push(a); qp.push(p);
-    html += `<tr><td class="l">${asmpMon(x.m)} ${x.m.slice(2, 4)}</td>${cells(p, a, true, x.m)}</tr>`;
+    qa.push(a); qp.push(p); qm.push(x.m);
+    html += `<tr><td class="l">${asmpMon(x.m)} ${x.m.slice(2, 4)}</td>${cells(p, a, true, x.m, [x.m])}</tr>`;
     if ((i + 1) % 3 === 0 || i === rows.length - 1) {
-      html += `<tr class="q"><td class="l">Q${Math.floor(i / 3) + 1}</td>${cells(addUp(qp), addUp(qa), false)}</tr>`;
-      qa = []; qp = [];
+      html += `<tr class="q"><td class="l">Q${Math.floor(i / 3) + 1}</td>${cells(addUp(qp), addUp(qa), false, '', qm)}</tr>`;
+      qa = []; qp = []; qm = [];
     }
   });
   const g = (t, n, c) => `<th colspan="${n}" class="${c}">${t}</th>`, pa = n => Array.from({ length: n }, (_, i) => `<th>${i % 2 ? 'Act' : 'Pl'}</th>`).join('');
@@ -27265,7 +27303,7 @@ function asmpClientsHtml(wallet) {
   const rows = list.slice(0, asmpShown);
   const T = list.reduce((a, c) => { const x = calc(c); a.bill += c.billing; if (x.avail != null) { a.avail += x.avail; a.billA += c.billing; } a.scope += x.scope || 0; a.cross += x.cross || 0; a.all += x.all || 0; a.total += x.total; return a; },
     { bill: 0, avail: 0, billA: 0, scope: 0, cross: 0, all: 0, total: 0 });
-  const name = c => `<td class="l" title="${esc(c.cats.join(', ') || 'koi product line nahi')}">${esc(c.party)}</td>`;
+  const name = c => `<td class="l" title="${esc(c.cats.join(', ') || 'koi product line nahi')}">${asmpL(esc(c.party), 'client', [], c.pk)}</td>`;
   const head = wallet
     ? `<tr><th rowspan="2" style="text-align:left">Client</th><th colspan="5">Wallet Share</th><th colspan="5">Cross Sell</th><th rowspan="2">Total New Buss Scope of this client (Rs)</th><th rowspan="2" class="p">Total New Buss Lost from this client (Rs)</th></tr>
        <tr><th>Total Buss Available with this Client</th><th>Billing we do with this client</th><th>% of Billing we do - Our Wallet Share</th><th class="p">% of Billing we LOOSE</th><th class="p">Rs of Billing we LOOSE</th>
@@ -27275,11 +27313,11 @@ function asmpClientsHtml(wallet) {
          <th>No of Products he buys from us</th><th>No of products we can sell to him</th><th class="p">Buss (Rs) we can get by selling all products</th></tr>`;
   const body = rows.map(c => {
     const x = calc(c);
-    const common = `${name(c)}<td>${asmpBox('wallet', c.pk, 'avail', '₹')}</td><td class="b">${asmpRs(c.billing)}</td><td class="b">${asmpPct(x.share)}</td>`;
+    const common = `${name(c)}<td>${asmpBox('wallet', c.pk, 'avail', '₹')}</td><td class="b">${asmpL(asmpRs(c.billing), 'client', [], c.pk)}</td><td class="b">${asmpPct(x.share)}</td>`;
     const canSell = `<td>${asmpBox('wallet', c.pk, 'canSell', String(d.cats.length))}</td>`;
     return wallet
-      ? `<tr>${common}<td class="p">${asmpPct(x.share == null ? null : 100 - x.share)}</td><td class="p">${asmpRs(x.scope)}</td><td class="b">${x.bought}</td>${canSell}<td class="p">${asmpPct(x.canSell ? x.missing * 100 / x.canSell : null)}</td><td>${asmpRs(x.all)}</td><td class="p">${asmpRs(x.cross)}</td><td><b>${asmpRs(x.avail != null ? x.avail + (x.cross || 0) : x.all)}</b></td><td class="p"><b>${asmpRs(x.total)}</b></td></tr>`
-      : `<tr>${common}<td class="p">${asmpRs(x.scope)}</td><td class="b">${x.bought}</td>${canSell}<td class="p">${asmpRs(x.cross)}</td><td class="p"><b>${asmpRs(x.total)}</b></td></tr>`;
+      ? `<tr>${common}<td class="p">${asmpPct(x.share == null ? null : 100 - x.share)}</td><td class="p">${asmpRs(x.scope)}</td><td class="b">${asmpL(x.bought, 'client', [], c.pk)}</td>${canSell}<td class="p">${asmpPct(x.canSell ? x.missing * 100 / x.canSell : null)}</td><td>${asmpRs(x.all)}</td><td class="p">${asmpRs(x.cross)}</td><td><b>${asmpRs(x.avail != null ? x.avail + (x.cross || 0) : x.all)}</b></td><td class="p"><b>${asmpRs(x.total)}</b></td></tr>`
+      : `<tr>${common}<td class="p">${asmpRs(x.scope)}</td><td class="b">${asmpL(x.bought, 'client', [], c.pk)}</td>${canSell}<td class="p">${asmpRs(x.cross)}</td><td class="p"><b>${asmpRs(x.total)}</b></td></tr>`;
   }).join('');
   const tot = wallet
     ? `<tr class="tot"><td class="l">TOTAL (${list.length})</td><td>${asmpRs(T.avail || null)}</td><td>${asmpRs(T.bill)}</td><td>${asmpPct(T.avail ? T.billA * 100 / T.avail : null)}</td><td>${asmpPct(T.avail ? 100 - T.billA * 100 / T.avail : null)}</td><td>${asmpRs(T.scope)}</td><td></td><td></td><td></td><td>${asmpRs(T.all)}</td><td>${asmpRs(T.cross)}</td><td></td><td>${asmpRs(T.total)}</td></tr>`
@@ -27294,24 +27332,25 @@ function asmpLeakHtml() {
   const pct = (a, b) => b ? a * 100 / b : null;
   const total = x => (x.noFollowRs || 0) + (x.inactRs || 0) + (x.irrRs || 0) + (x.belowRs || 0);
   const av = f => { const v = done.map(f).filter(v => v != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-  const row = (label, f, fmt, red) => `<tr><td class="l${red ? ' red' : ''}" style="font-weight:${red ? 800 : 600}">${label}</td>${months.map(x => x.future ? '<td style="color:#999">—</td>' : `<td${red ? ' class="red"' : ''}>${fmt(f(x))}</td>`).join('')}<td class="b${red ? ' red' : ''}">${fmt(av(f))}</td></tr>`;
+  const doneM = done.map(x => x.m);
+  const row = (label, f, fmt, red, kind) => `<tr><td class="l${red ? ' red' : ''}" style="font-weight:${red ? 800 : 600}">${label}</td>${months.map(x => x.future ? '<td style="color:#999">—</td>' : `<td${red ? ' class="red"' : ''}>${kind ? asmpL(fmt(f(x)), kind, [x.m]) : fmt(f(x))}</td>`).join('')}<td class="b${red ? ' red' : ''}">${kind ? asmpL(fmt(av(f)), kind, doneM) : fmt(av(f))}</td></tr>`;
   const sec = t => `<tr><td class="l" colspan="${months.length + 2}" style="background:#dce6f2;font-weight:900">${t}</td></tr>`;
   return `<table class="asmp-t" style="max-width:1000px">
     <thead><tr><th style="text-align:left">Leaking Bucket</th>${months.map(x => `<th>${asmpMon(x.m)}</th>`).join('')}<th>Q${d.q} Avg</th></tr></thead>
     <tbody>
       ${sec('From Enq Capture Sheet (Lead FMS)')}
-      ${row('% of Orders that do not get follow Up', x => pct(x.noFollow, x.leads), asmpPct)}
-      ${row('Approx Value of Orders that do not get follow Up', x => x.noFollowRs, asmpRs, true)}
+      ${row('% of Orders that do not get follow Up', x => pct(x.noFollow, x.leads), asmpPct, false, 'nofollow')}
+      ${row('Approx Value of Orders that do not get follow Up', x => x.noFollowRs, asmpRs, true, 'nofollow')}
       ${sec('From SCOT Sheet')}
-      ${row('No of Clients who are Inactive since 1/2 Year', x => x.inact, asmpN)}
-      ${row('% of Clients who are Inactive since 1/2 Year', x => pct(x.inact, x.base), asmpPct)}
-      ${row('Rs Lost Sale of Clients who are Inactive since 1/2 Year', x => x.inactRs, asmpRs, true)}
-      ${row('No of Clients who do not order Regularly', x => x.irr, asmpN)}
-      ${row('% of Clients who do not order Regularly', x => pct(x.irr, x.scBase), asmpPct)}
-      ${row('Rs Lost Sale of Clients who do not order Regularly', x => x.irrRs, asmpRs, true)}
-      ${row('No of Clients who Order below their Benchmark order Value', x => x.below, asmpN)}
-      ${row('% of Clients who Order below their Benchmark order Value', x => pct(x.below, x.active), asmpPct)}
-      ${row('Rs Lost Sale of Clients who Order below Benchmark order', x => x.belowRs, asmpRs, true)}
+      ${row('No of Clients who are Inactive since 1/2 Year', x => x.inact, asmpN, false, 'inactive')}
+      ${row('% of Clients who are Inactive since 1/2 Year', x => pct(x.inact, x.base), asmpPct, false, 'inactive')}
+      ${row('Rs Lost Sale of Clients who are Inactive since 1/2 Year', x => x.inactRs, asmpRs, true, 'inactive')}
+      ${row('No of Clients who do not order Regularly', x => x.irr, asmpN, false, 'irregular')}
+      ${row('% of Clients who do not order Regularly', x => pct(x.irr, x.scBase), asmpPct, false, 'irregular')}
+      ${row('Rs Lost Sale of Clients who do not order Regularly', x => x.irrRs, asmpRs, true, 'irregular')}
+      ${row('No of Clients who Order below their Benchmark order Value', x => x.below, asmpN, false, 'below')}
+      ${row('% of Clients who Order below their Benchmark order Value', x => pct(x.below, x.active), asmpPct, false, 'below')}
+      ${row('Rs Lost Sale of Clients who Order below Benchmark order', x => x.belowRs, asmpRs, true, 'below')}
       <tr class="tot"><td class="l">Total Value of all Lost Business (in Rs)</td>${months.map(x => x.future ? '<td>—</td>' : `<td>${asmpRs(total(x))}</td>`).join('')}<td>${asmpRs(av(total))}</td></tr>
     </tbody></table>
     <div class="asmp-note">Follow up nahi = Lead FMS ki lead jis par na call hui na visit (aur band bhi nahi hui); ₹ = aisi leads × us mahine ka average bill · Inactive = Tally me pehle bill hua par mahine ke ant tak 180 din se koi bill nahi (Tally data 1 Apr se); ₹ = unka average mahine ka bill · Regular nahi = SCOT dealer jiska aakhri bill uski SCOT frequency ke 1.5 guna din se purana; ₹ = unka average bill · Benchmark se kam = client ka bill uske apne average bill se kam (2+ bill wale); ₹ = kami.</div>`;
@@ -27319,14 +27358,15 @@ function asmpLeakHtml() {
 // 80/20: clients (Tally FY billing) and products (O2D bills) in top 20% / next 60% / bottom 20%.
 function asmp8020Html() {
   const e = asmpData.eighty, L = ['Top 20%', 'Next 60%', 'Bottom 20%'];
-  const r = (label, g, kind, tot) => `<tr class="${tot ? 'tot' : ''}"><td class="l">${label} ${kind}<div style="font-size:10.5px;font-weight:600;color:#555">${g.count} ${kind.toLowerCase()}</div></td>
-    <td>${asmpRs(g.rev)}</td><td>${asmpPct(g.gpPct)}</td><td>${asmpRs(g.gp)}</td><td>${asmpRs(g.avgProfit)}</td>
-    <td>${g.conv == null ? '—' : g.conv.toLocaleString('en-IN')}</td><td>${g.itr == null ? '—' : g.itr}</td><td>${g.retention == null ? '—' : g.retention + ' mahine'}</td>
-    <td>${asmpRs(g.ltv)}</td><td>${asmpPct(g.collection)}</td></tr>`;
+  const r = (label, g, kind, tot, gi) => { const k = kind === 'Clients' ? 'c8020' : 'p8020', L = v => asmpL(v, k, [], gi);
+    return `<tr class="${tot ? 'tot' : ''}"><td class="l">${L(`${label} ${kind}`)}<div style="font-size:10.5px;font-weight:600;color:#555">${g.count} ${kind.toLowerCase()}</div></td>
+    <td>${L(asmpRs(g.rev))}</td><td>${L(asmpPct(g.gpPct))}</td><td>${L(asmpRs(g.gp))}</td><td>${L(asmpRs(g.avgProfit))}</td>
+    <td>${g.conv == null ? '—' : L(g.conv.toLocaleString('en-IN'))}</td><td>${g.itr == null ? '—' : L(g.itr)}</td><td>${g.retention == null ? '—' : L(g.retention + ' mahine')}</td>
+    <td>${L(asmpRs(g.ltv))}</td><td>${L(asmpPct(g.collection))}</td></tr>`; };
   const head = `<tr><th></th><th>Rev</th><th>GP%</th><th>Total GP</th><th>Avg Rs Profit</th><th>Con. Ratio</th><th>Inventory Turns</th><th>Avg Client Retention</th><th>Lifetime Value of Client</th><th>% On Time Payments</th></tr>`;
   return `<table class="asmp-t"><thead>${head}</thead><tbody>
-      ${e.clients.map((g, i) => r(L[i], g, 'Clients')).join('')}${r('TOTAL', e.clientTotal, 'Clients', true)}
-      ${e.products.map((g, i) => r(L[i], g, 'Products').replace('<tr class="">', '<tr class="" style="background:#eef3e2">')).join('')}${r('TOTAL', e.productTotal, 'Products', true)}
+      ${e.clients.map((g, i) => r(L[i], g, 'Clients', false, i)).join('')}${r('TOTAL', e.clientTotal, 'Clients', true, 't')}
+      ${e.products.map((g, i) => r(L[i], g, 'Products', false, i).replace('<tr class="">', '<tr class="" style="background:#eef3e2">')).join('')}${r('TOTAL', e.productTotal, 'Products', true, 't')}
     </tbody></table>
     <div class="asmp-note">Clients = is FY ki Tally bikri se ranking (Rev); GP / GP% = unke O2D bills (21 Sep se) jinki laagat pata hai; Avg Rs Profit = GP ÷ clients · Con. Ratio = order ÷ Beat visit (jude counters) · Retention = kitne mahine bill hua (FY me ab tak) · Lifetime Value = FY me average billing per client · On Time Payments = Tally payment ÷ bikri (GST ke saath) · Products = O2D bills (21 Sep se); Inventory Turns = bika qty ÷ average IMS stock.</div>`;
 }

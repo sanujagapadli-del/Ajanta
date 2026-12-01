@@ -15130,8 +15130,10 @@ app.put('/api/meca/benchmark/:uid', requireAuth, requireAdmin, async (req, res) 
     const uid = Number(req.params.uid);
     if (!(uid >= 0)) return res.status(400).json({ error: 'Bad user' });
     const b = req.body || {}, data = {};
-    // k = the salesman's commit, t_k = the company's target (client video 2026-11-27: "benchmark me target bhi").
-    MECA_BENCH_KEYS.forEach(k => [k, 't_' + k].forEach(kk => { const v = Number(b[kk]); if (v > 0) data[kk] = Math.round(v * 100) / 100; }));
+    MECA_BENCH_KEYS.forEach(k => { const v = Number(b[k]); if (v > 0) data[k] = Math.round(v * 100) / 100; });
+    // Only a SALES target from the company (client 2026-12-01: "sabka target nahi, sirf sales ka target"): t_value =
+    // order value ₹ per period; everything else is the salesman's commit.
+    { const v = Number(b.t_value); if (v > 0) data.t_value = Math.round(v * 100) / 100; }
     if (MECA_BENCH_PERIODS.includes(b.period) && b.period !== 'day') data.period = b.period;
     await db.query('INSERT INTO meca_benchmarks (user_id, data, updated_by) VALUES (?,?,?) ON DUPLICATE KEY UPDATE data = VALUES(data), updated_by = VALUES(updated_by)', [uid, JSON.stringify(data), req.session.userId]);
     res.json({ success: true, data });
@@ -15993,18 +15995,32 @@ app.get('/api/asmp', requireAuth, async (req, res) => {
     const fy = Number(req.query.fy) >= 2020 && Number(req.query.fy) <= curFy ? Number(req.query.fy) : curFy;
     const curQ = Math.floor(((now.getUTCMonth() + 9) % 12) / 3) + 1;
     const q = [1, 2, 3, 4].includes(Number(req.query.q)) ? Number(req.query.q) : (fy === curFy ? curQ : 4);
-    const fyStart = `${fy}-04-01`, fyEnd = `${fy + 1}-03-31`, upTo = today < fyEnd ? today : fyEnd;
-    const fyMonths = Array.from({ length: 12 }, (_, i) => { const d = new Date(fy, 3 + i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
-    const qMonths = fyMonths.slice((q - 1) * 3, q * 3);
-    const qStart = `${qMonths[0]}-01`, qEnd = asmpMonthEnd(qMonths[2]), qUpTo = qEnd < upTo ? qEnd : upTo;
+    const fyEnd = `${fy + 1}-03-31`, upTo = today < fyEnd ? today : fyEnd;
     const [inp] = await db.query('SELECT sheet, row_key, col_key, value FROM asmp_inputs');
     const inputs = {};
     inp.forEach(r => { ((inputs[r.sheet] = inputs[r.sheet] || {})[r.row_key] = inputs[r.sheet][r.row_key] || {})[r.col_key] = r.value; });
     const canEdit = true; // anyone who can open ASMP fills its boxes
     res.set('Cache-Control', 'private, max-age=60');
     // The figures (Tally + O2D + MECA reads, ~1.5 s) are kept 10 min per FY / quarter; typed boxes are always fresh.
-    const ck = `${fy}|${q}|${upTo}`, hit = _asmpCache.get(ck);
-    if (hit && Date.now() - hit.ts < 10 * 60 * 1000) return res.json({ ...hit.data, inputs, canEdit });
+    const built = await asmpGet(fy, q, curFy, upTo);
+    res.json({ ...built.data, inputs, canEdit });
+  } catch (err) { sendServerError(res, err); }
+});
+// The figures of one FY / quarter (+ a lister for what's behind each number), kept 10 min.
+async function asmpGet(fy, q, curFy, upTo) {
+  const ck = `${fy}|${q}|${upTo}`, hit = _asmpCache.get(ck);
+  if (hit && Date.now() - hit.ts < 10 * 60 * 1000) return hit;
+  const fyStart = `${fy}-04-01`, fyEnd = `${fy + 1}-03-31`;
+  const fyMonths = Array.from({ length: 12 }, (_, i) => { const d = new Date(fy, 3 + i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+  const qMonths = fyMonths.slice((q - 1) * 3, q * 3);
+  const qStart = `${qMonths[0]}-01`, qEnd = asmpMonthEnd(qMonths[2]), qUpTo = qEnd < upTo ? qEnd : upTo;
+  const built = await asmpBuild({ fy, q, curFy, upTo, fyStart, fyEnd, fyMonths, qMonths, qStart, qUpTo });
+  const entry = { ts: Date.now(), ...built };
+  _asmpCache.set(ck, entry);
+  if (_asmpCache.size > 12) _asmpCache.delete(_asmpCache.keys().next().value);
+  return entry;
+}
+async function asmpBuild({ fy, q, curFy, upTo, fyStart, fyEnd, fyMonths, qMonths, qStart, qUpTo }) {
     const tally = await asmpTallyData();
     const fySales = tally.sales.filter(s => s.ymd >= fyStart && s.ymd <= fyEnd);
     // First purchase per client: an older bill in Tally's register, else its first sale this FY. The FY's first
@@ -16027,17 +16043,39 @@ app.get('/api/asmp', requireAuth, async (req, res) => {
     const gpOf = s => { const c = costFor(s); return c ? { cost: c.rate * s.qty } : null; };
     const gpByMonth = {};
     gpLines.forEach(s => { const c = gpOf(s); if (!c) return; const m = s.date.slice(0, 7), g = gpByMonth[m] = gpByMonth[m] || { sales: 0, gp: 0 }; g.sales += s.amount; g.gp += s.amount - c.cost; });
+    // MCAP Profit = Net Profit of the month (client 2026-12-01: "profit NP se nikal lo"): O2D GP − Tally expenses
+    // (the Net Profit tab's ledger groups). A month past the last Tally entry has no expenses yet → no profit.
+    const expByMonth = {}, expLegs = [];
+    let tallyLast = '';
+    try {
+      const [lg, lv] = await Promise.all([getLedgerGroups(), getLedgerVouchers()]);
+      Object.values(lv.byKey).forEach(v => {
+        const d = parseAnyDate(v.date);
+        if (!d) return;
+        const day = toIsoDate(d);
+        if (day > tallyLast) tallyLast = day;
+        if (day < fyStart || day > upTo) return;
+        v.legs.forEach(l => {
+          const g = lg.map[l.ledgerKey];
+          if (!g || !NP_EXPENSE_GROUPS.includes(g.primary)) return;
+          const m = day.slice(0, 7);
+          expByMonth[m] = (expByMonth[m] || 0) - l.amount; // negative = Dr = expense
+          expLegs.push({ m, day, ledger: l.ledgerName, group: g.primary, amount: -l.amount });
+        });
+      });
+    } catch (e) { console.warn('asmp np:', e.message); }
     // Meetings = counter visits (Beat) + new-counter visits (Lead FMS market visits / visits), as in MECA.
-    const meet = {};
+    const meet = {}, meetRows = [];
     try {
       const mc = await mecaCompute(qStart, qUpTo);
-      mc.rows.forEach(r => { const m = r.date.slice(0, 7); meet[m] = (meet[m] || 0) + (Number(r.visited) || 0) + (Number(r.nbdVisits) || 0); });
+      mc.rows.forEach(r => { const m = r.date.slice(0, 7); meet[m] = (meet[m] || 0) + (Number(r.visited) || 0) + (Number(r.nbdVisits) || 0); meetRows.push({ m, uid: r.userId, beat: Number(r.visited) || 0, nbd: Number(r.nbdVisits) || 0 }); });
     } catch (e) { console.warn('asmp meca:', e.message); }
     const round = v => Math.round(v * 100) / 100;
     const mcap = qMonths.map(m => {
       const b = byMonth[m], g = gpByMonth[m] || null;
       return { m, meetings: m <= upTo.slice(0, 7) ? meet[m] || 0 : null, clients: b ? b.parties.size : 0, orders: b ? b.bills.size : 0, revenue: b ? round(b.rev) : 0,
-        gp: g ? round(g.gp) : null, gpSales: g ? round(g.sales) : null };
+        gp: g ? round(g.gp) : null, gpSales: g ? round(g.sales) : null,
+        exp: expByMonth[m] != null ? round(expByMonth[m]) : (tallyLast && m <= tallyLast.slice(0, 7) ? 0 : null) };
     });
     const nbdcrr = fyMonths.filter(m => m <= upTo.slice(0, 7)).map(m => {
       const b = byMonth[m];
@@ -16054,7 +16092,7 @@ app.get('/api/asmp', requireAuth, async (req, res) => {
       .sort((a, b) => b.billing - a.billing);
     // Leaking bucket, per month of the quarter (as of that month's end).
     const [leads, evs] = await Promise.all([
-      db.query(`SELECT id, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, result FROM leads WHERE cancelled_at IS NULL AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [qStart, qUpTo]).then(r => r[0]).catch(() => []),
+      db.query(`SELECT id, lead_code, shop_name, contact_name, mobile, source, salesman_name, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, result FROM leads WHERE cancelled_at IS NULL AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [qStart, qUpTo]).then(r => r[0]).catch(() => []),
       db.query(`SELECT DISTINCT lead_id FROM lead_events WHERE event IN ('call','visit')`).then(r => r[0]).catch(() => [])]);
     const followed = new Set(evs.map(e => e.lead_id));
     await scotTables().catch(() => null);
@@ -16151,9 +16189,120 @@ app.get('/api/asmp', requireAuth, async (req, res) => {
     };
     const eighty = { clients: split(clients).map(clientGroup), products: split(prodList).map(prodGroup), clientTotal: clientGroup(clients), productTotal: prodGroup(prodList) };
     const data = { fy, q, curFy, fyStart, upTo, qMonths, fyMonths, cats: ASMP_CATS, mcap, nbdcrr, clients, leak, eighty };
-    _asmpCache.set(ck, { ts: Date.now(), data });
-    if (_asmpCache.size > 12) _asmpCache.delete(_asmpCache.keys().next().value);
-    res.json({ ...data, inputs, canEdit });
+    // ── What's behind a number (client 2026-12-01: "ASMP ki all tables ke numbers ko clickable bnao") ──
+    // months = the month(s) of the clicked cell; g = 80/20 group (0 top, 1 next, 2 bottom, 't' all) or a client key.
+    const [uRows] = await db.query('SELECT id, name FROM users').catch(() => [[]]);
+    const uName = id => (uRows.find(u => Number(u.id) === Number(id)) || {}).name || (typeof id === 'string' ? id.replace(/^o2d:/, '') : id === 0 ? 'SCOT' : '—');
+    const R = v => Math.round(v);
+    const inM = (ymd, months) => months.includes(String(ymd).slice(0, 7));
+    const billRows = (months, scope) => {
+      const by = {};
+      fySales.filter(s => inM(s.ymd, months)).forEach(s => {
+        const k = `${s.pk}|${s.bill}`, isNew = isNewIn(s.pk, s.ymd.slice(0, 7));
+        if (scope === 'nbd' && !isNew) return;
+        if (scope === 'crr' && isNew) return;
+        const b = by[k] = by[k] || [s.ymd, s.party, s.bill, 0, isNew ? 'NBD (naya)' : 'CRR (purana)'];
+        b[3] += s.amount;
+      });
+      return Object.values(by).map(r => [r[0], r[1], r[2], R(r[3]), r[4]]).sort((x, y) => String(y[0]).localeCompare(String(x[0])));
+    };
+    const clientRows = months => {
+      const by = {};
+      fySales.filter(s => inM(s.ymd, months)).forEach(s => {
+        const c = by[s.pk] = by[s.pk] || { party: s.party, bills: new Set(), rev: 0, isNew: false };
+        c.bills.add(s.bill); c.rev += s.amount; if (isNewIn(s.pk, s.ymd.slice(0, 7))) c.isNew = true;
+      });
+      return Object.values(by).sort((x, y) => y.rev - x.rev).map(c => [c.party, c.bills.size, R(c.rev), R(c.rev / c.bills.size), c.isNew ? 'NBD (naya)' : 'CRR']);
+    };
+    const leakOf = (m, kind) => {
+      const mEnd = asmpMonthEnd(m), asOf = mEnd < upTo ? mEnd : upTo, out = [];
+      if (kind === 'nofollow' || kind === 'leads') {
+        leads.filter(l => l.d.slice(0, 7) === m && (kind === 'leads' || (!followed.has(l.id) && !l.result)))
+          .forEach(l => out.push([l.d, l.lead_code, l.shop_name || l.contact_name || '—', l.mobile || '—', l.source || '—', l.salesman_name || '—', l.result || (followed.has(l.id) ? 'chal rahi' : 'koi call / visit nahi')]));
+      } else if (kind === 'inactive') {
+        const cut = asmpAddDays(asOf, -180);
+        Object.entries(lastSaleBy).forEach(([pk, ds]) => {
+          const upto = ds.filter(d => d <= asOf), c = cl[pk];
+          if (upto.length && upto[upto.length - 1] < cut) out.push([c ? c.party : pk, upto[upto.length - 1], c ? R(c.billing / Math.max(1, c.months.size)) : 0]);
+        });
+        out.sort((x, y) => y[2] - x[2]);
+      } else if (kind === 'irregular') {
+        scot.forEach(d => {
+          const pk = pkByKey[nameKey(d.name)], ds = pk ? (lastSaleBy[pk] || []).filter(x => x <= asOf) : [];
+          if (!ds.length) return;
+          const freq = Number(d.freq) || 30, last = ds[ds.length - 1];
+          if (last < asmpAddDays(asOf, -Math.round(freq * 1.5))) { const c = cl[pk]; out.push([d.name, freq, last, Math.round((new Date(asOf) - new Date(last)) / 86400000), c && c.bills.size ? R(c.billing / c.bills.size) : 0]); }
+        });
+        out.sort((x, y) => y[3] - x[3]);
+      } else if (kind === 'below') {
+        const bills = {};
+        fySales.filter(s => s.ymd.slice(0, 7) === m).forEach(s => { const k = `${s.pk}|${s.bill}`; (bills[k] = bills[k] || { s, v: 0 }).v += s.amount; });
+        Object.values(bills).forEach(({ s, v }) => {
+          const c = cl[s.pk], bench = c && c.bills.size ? c.billing / c.bills.size : 0;
+          if (bench && v < bench && c.bills.size >= 2) out.push([s.ymd, s.party, s.bill, R(v), R(bench), R(bench - v)]);
+        });
+        out.sort((x, y) => y[5] - x[5]);
+      }
+      return out.map(r => [m, ...r]);
+    };
+    const T = (title, cols, rows, money) => ({ title, cols, rows, money: money || [] });
+    const detail = (kind, months, g) => {
+      const mLabel = months.map(m => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m.slice(5, 7) - 1] + ' ' + m.slice(2, 4)).join(', ');
+      if (kind === 'meetings') {
+        const by = {};
+        meetRows.filter(r => months.includes(r.m)).forEach(r => { const x = by[r.uid] = by[r.uid] || [uName(r.uid), 0, 0]; x[1] += r.beat; x[2] += r.nbd; });
+        return T(`Meetings — ${mLabel}`, ['Salesman', 'Beat visit (purane counter)', 'NBD visit (Lead FMS)', 'Total'], Object.values(by).map(x => [...x, x[1] + x[2]]).filter(x => x[3]).sort((a, b) => b[3] - a[3]));
+      }
+      if (kind === 'clients') return T(`Clients (bill hua) — ${mLabel}`, ['Client', 'Bills', 'Bikri ₹ (bina GST)', 'Avg bill ₹', 'Type'], clientRows(months), [2, 3]);
+      if (kind === 'bills' || kind === 'nbd' || kind === 'crr') return T(`${kind === 'nbd' ? 'NBD (naye client) bills' : kind === 'crr' ? 'CRR (purane client) bills' : 'Saare bills'} — ${mLabel}`, ['Date', 'Client', 'Bill', '₹ (bina GST)', 'Type'], billRows(months, kind === 'bills' ? '' : kind), [3]);
+      if (kind === 'gp') {
+        const by = {};
+        gpLines.filter(s => inM(s.date, months)).forEach(s => { const c = gpOf(s); if (!c) return; const x = by[s.item] = by[s.item] || [s.item, 0, 0, 0, 0]; x[1] += s.qty; x[2] += s.amount; x[3] += c.cost; x[4] += s.amount - c.cost; });
+        return T(`Margin (G.P.) — ${mLabel} (O2D, laagat pata wale)`, ['Product', 'Qty', 'Bikri ₹', 'Laagat ₹', 'GP ₹', 'GP %'], Object.values(by).sort((a, b) => b[4] - a[4]).map(x => [x[0], R(x[1]), R(x[2]), R(x[3]), R(x[4]), x[2] ? Math.round(x[4] * 1000 / x[2]) / 10 + '%' : '—']), [2, 3, 4]);
+      }
+      if (kind === 'exp' || kind === 'profit') {
+        const by = {};
+        expLegs.filter(l => months.includes(l.m)).forEach(l => { const x = by[l.ledger] = by[l.ledger] || [l.ledger, l.group, 0, 0]; x[2] += l.amount; x[3]++; });
+        const gpT = months.reduce((a, m) => a + ((gpByMonth[m] || {}).gp || 0), 0), expT = Object.values(by).reduce((a, x) => a + x[2], 0);
+        return T(`Profit = GP ₹${R(gpT).toLocaleString('en-IN')} − kharcha ₹${R(expT).toLocaleString('en-IN')} = ₹${R(gpT - expT).toLocaleString('en-IN')} — ${mLabel}`, ['Ledger (Tally)', 'Group', 'Kharcha ₹', 'Entries'], Object.values(by).filter(x => R(x[2])).sort((a, b) => b[2] - a[2]).map(x => [x[0], x[1], R(x[2]), x[3]]), [2]);
+      }
+      if (['nofollow', 'leads'].includes(kind)) return T(`${kind === 'leads' ? 'Saari leads' : 'Leads jin par follow up nahi hua'} — ${mLabel}`, ['Mahina', 'Date', 'Lead', 'Dukaan', 'Mobile', 'Source', 'Salesman', 'Haal'], months.flatMap(m => leakOf(m, kind)));
+      if (kind === 'inactive') return T(`6 mahine se koi bill nahi — ${mLabel}`, ['Mahina', 'Client', 'Aakhri bill', 'Avg mahine ka bill ₹'], months.flatMap(m => leakOf(m, kind)), [3]);
+      if (kind === 'irregular') return T(`Regular order nahi (SCOT) — ${mLabel}`, ['Mahina', 'Dealer', 'SCOT har (din)', 'Aakhri bill', 'Din ho gaye', 'Avg bill ₹'], months.flatMap(m => leakOf(m, kind)), [5]);
+      if (kind === 'below') return T(`Apne average se kam bill — ${mLabel}`, ['Mahina', 'Date', 'Client', 'Bill', 'Bill ₹', 'Uska avg ₹', 'Kami ₹'], months.flatMap(m => leakOf(m, kind)), [4, 5, 6]);
+      if (kind === 'c8020') {
+        const grp = g === 't' ? clients : split(clients)[Number(g)] || [];
+        return T(`${['Top 20%', 'Next 60%', 'Bottom 20%'][Number(g)] || 'Saare'} clients (FY)`, ['Client', 'Billing ₹', 'Bills', 'Mahine', 'GP ₹ (O2D)', 'Payment ₹', 'Beat visit'],
+          grp.map(c => [c.party, R(c.billing), c.bills, c.months, gpByParty[c.pk] ? R(gpByParty[c.pk].gp) : '—', R(paidBy[c.pk] || 0), visitBy[c.pk] || 0]), [1, 4, 5]);
+      }
+      if (kind === 'p8020') {
+        const grp = g === 't' ? prodList : split(prodList)[Number(g)] || [];
+        return T(`${['Top 20%', 'Next 60%', 'Bottom 20%'][Number(g)] || 'Saare'} products (O2D)`, ['Product', 'Bikri ₹', 'Qty', 'GP ₹', 'GP %', 'ITR'],
+          grp.map(p => [p.name, R(p.rev), R(p.qty), p.costed ? R(p.gp) : '—', p.costed ? Math.round(p.gp * 1000 / p.costed) / 10 + '%' : '—', avgStock[p.code] ? Math.round(p.qty * 100 / avgStock[p.code]) / 100 : '—']), [1, 3]);
+      }
+      if (kind === 'client') {
+        const c = cl[g];
+        if (!c) return T('Client nahi mila', ['—'], []);
+        const missing = ASMP_CATS.filter(x => !c.cats.has(x));
+        return T(`${c.party} — FY bills · leta hai: ${[...c.cats].join(', ') || '—'} · nahi leta: ${missing.join(', ') || '—'}`, ['Date', 'Bill', 'Item', 'Category', '₹ (bina GST)'],
+          fySales.filter(s => s.pk === g).sort((a, b) => b.ymd.localeCompare(a.ymd)).map(s => [s.ymd, s.bill, s.item, s.cat, R(s.amount)]), [4]);
+      }
+      return T('—', ['—'], []);
+    };
+    return { data, detail };
+}
+app.get('/api/asmp/detail', requireAuth, async (req, res) => {
+  try {
+    if (!(await asmpAccess(req))) return res.status(403).json({ error: 'No access to ASMP' });
+    const now = new Date(Date.now() + 5.5 * 3600000), today = now.toISOString().slice(0, 10);
+    const curFy = now.getUTCMonth() >= 3 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+    const fy = Number(req.query.fy) >= 2020 && Number(req.query.fy) <= curFy ? Number(req.query.fy) : curFy;
+    const q = [1, 2, 3, 4].includes(Number(req.query.q)) ? Number(req.query.q) : 1;
+    const fyEnd = `${fy + 1}-03-31`, upTo = today < fyEnd ? today : fyEnd;
+    const months = String(req.query.m || '').split(',').filter(m => /^\d{4}-\d{2}$/.test(m)).slice(0, 12);
+    const built = await asmpGet(fy, q, curFy, upTo);
+    res.set('Cache-Control', 'private, max-age=60');
+    res.json(built.detail(String(req.query.kind || ''), months, String(req.query.g || '')));
   } catch (err) { sendServerError(res, err); }
 });
 // A typed box on an ASMP sheet (plan, profit, a client's total business…). Empty = cleared.
