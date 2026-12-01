@@ -16748,7 +16748,9 @@ function ddOwnerBtn(boxId) {
 // The owner rows of a box → [{name, relation, dob, anniversary}].
 function ddReadOwners(boxId) {
   return [...document.querySelectorAll(`#${boxId} .dd-owner`)].map(r => ({ name: r.querySelector('.dd-o-name').value.trim(),
-    relation: r.querySelector('.dd-o-rel').value.trim(), dob: r.querySelector('.dd-o-dob').value, anniversary: r.querySelector('.dd-o-anniv').value }));
+    // input[type=date]: the DD-MM-YYYY text box in front of it copies its class, so '.dd-o-dob' alone found that box
+    // and sent "27-05-1990" → server 'Date galat hai' (client 2026-12-01).
+    relation: r.querySelector('.dd-o-rel').value.trim(), dob: r.querySelector('input[type=date].dd-o-dob').value, anniversary: r.querySelector('input[type=date].dd-o-anniv').value }));
 }
 // All owners of a dealer (old rows: owner #1 from the old fields).
 function dealerOwnerList(d) {

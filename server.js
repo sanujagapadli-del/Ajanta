@@ -7659,8 +7659,9 @@ app.put('/api/o2d-fms/dealers/:name/details', requireAuth, async (req, res) => {
     const name = req.params.name.trim();
     const b = req.body || {};
     const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n) || null;
-    const ymd = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null;
-    for (const k of ['dob', 'anniversary']) if (b[k] && !ymd(b[k])) return res.status(400).json({ error: 'Date galat hai' });
+    // DD-MM-YYYY (what the user sees) is also taken and turned into YYYY-MM-DD.
+    const ymd = v => { const s = String(v || '').trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; const m = s.match(/^(\d{2})[-/.](\d{2})[-/.](\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+    for (const k of ['dob', 'anniversary']) if (b[k]) { if (!ymd(b[k])) return res.status(400).json({ error: 'Date galat hai' }); b[k] = ymd(b[k]); }
     // Several owners (client video 2026-11-19) — owner #1 also goes to the old owner_name / dob / anniversary columns.
     let owners = null;
     if (Array.isArray(b.owners)) {
@@ -7669,6 +7670,8 @@ app.put('/api/o2d-fms/dealers/:name/details', requireAuth, async (req, res) => {
         if (!o) continue;
         const ow = { name: str(o.name, 120) || '', relation: str(o.relation, 60) || '', dob: o.dob || '', anniversary: o.anniversary || '' };
         if ((ow.dob && !ymd(ow.dob)) || (ow.anniversary && !ymd(ow.anniversary))) return res.status(400).json({ error: `Date galat hai${ow.name ? ' — ' + ow.name : ''}` });
+        if (ow.dob) ow.dob = ymd(ow.dob);
+        if (ow.anniversary) ow.anniversary = ymd(ow.anniversary);
         if (!ow.name && (ow.relation || ow.dob || ow.anniversary)) return res.status(400).json({ error: 'Har malik ka naam likhein' });
         if (ow.name) owners.push(ow);
       }
@@ -17872,7 +17875,8 @@ app.post('/api/dealer-onboarding', requireAuth, async (req, res) => {
 
     // Owners from the form (client video 2026-11-21: "naye dealer onboard me bhi aur malik jodo") — into the dealer
     // profile like ✏️ Details; an older profile that already has its owners keeps them.
-    const ymdO = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '';
+    // DD-MM-YYYY also taken (the form's owner rows used to send that and the dates were dropped — 2026-12-01).
+    const ymdO = v => { const s = String(v || '').trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; const m = s.match(/^(\d{2})[-/.](\d{2})[-/.](\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
     const owners = (Array.isArray(b.owners) ? b.owners : []).slice(0, 4).filter(o => o && leadStr(o.name, 120))
       .map(o => ({ name: leadStr(o.name, 120), relation: leadStr(o.relation, 60) || '', dob: ymdO(o.dob), anniversary: ymdO(o.anniversary) }));
     if (owners.length) {
