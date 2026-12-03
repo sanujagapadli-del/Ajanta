@@ -12,7 +12,9 @@
   const MAX_MSGS = 80;
   const MAX_Q = 300;
   const FETCH_MS = 12000;
-  const MOBILE = () => window.matchMedia('(max-width: 768px)').matches;
+  // Phones, also turned sideways (wide but short touch screen): full-screen panel.
+  const PHONE_MQ = '(max-width: 768px), (max-height: 500px) and (pointer: coarse)';
+  const MOBILE = () => window.matchMedia(PHONE_MQ).matches;
 
   let me = null;
   let shadow, el = {};
@@ -81,7 +83,7 @@
 
   // ── search ──
   function norm(s) {
-    return String(s || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    return String(s || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   }
   let synMap = null, stopSet = null;
   function canon(t) {
@@ -136,7 +138,8 @@
     const docs = [];
     (flows || []).forEach(f => {
       const short = String(f.title || '').split('(')[0].trim();
-      addDoc(docs, { id: 'flow:' + f.key, kind: 'flow', flow: f, page: f.page, title: f.title, keywords: 'steps flow kaise chalta process ' + short, body: f.summary || '' });
+      addDoc(docs, { id: 'flow:' + f.key, kind: 'flow', flow: f, page: f.page, title: f.title, keywords: 'steps flow kaise chalta process ' + short,
+        body: [f.summary].concat((f.steps || []).map(s => s.name)).filter(Boolean).join(' ') });
       if (f.start) {
         addDoc(docs, { id: 'flow:' + f.key + ':start', kind: 'start', flow: f, page: f.page, title: short + ': naya kaise shuru karein',
           keywords: 'naya new banana banaye shuru start form bharna', body: [f.start.who].concat(f.start.fill || [], f.start.notes || []).join(' ') });
@@ -205,7 +208,7 @@
       });
       if (!hit) return;
       const cover = hit / qt.length;
-      if (cover < 0.5) return;
+      if (cover < (qt.length <= 2 ? 1 : 0.6)) return;
       let final = score * (0.4 + cover) * (1 + 0.6 * inTitle / qt.length); // words found in the title count more
       if (page && d.page === page) final *= 1.25;
       if (d.kind === 'note') final *= 1.15; // admin's own answers win ties
@@ -348,6 +351,7 @@
     state.awaiting = '';
 
     if (isBlocked(q)) { logQ('blocked', q, 'blocked'); return reply([{ t: 'text', text: T('blocked', lang) }]); }
+    if (hasAny(q, KB().refuseWords)) { logQ('blocked', q, 'refused'); return reply([{ t: 'text', text: T('refuse', lang) }]); }
     if (ref) return runLookup(ref, lang, q);
     if (hasAny(q, KB().pendingWords)) return runPending(lang, q);
     if (hasAny(q, KB().offTopicWords)) { logQ('blocked', q, 'off-topic'); return reply([{ t: 'text', text: T('offTopic', lang) }]); }
@@ -358,13 +362,17 @@
 
     await typing(true);
     try { await ensureKb(); } catch (e) { /* search below just finds nothing */ }
-    const hits = search(q, page);
+    const rudeSet = new Set((KB().rudeWords || []).map(norm));
+    const hits = search(norm(q).split(' ').filter(w => !rudeSet.has(w) && w !== 'app').join(' '), page);
     const wantsAction = hasAny(q, KB().actionWords) && !hasAny(q, KB().howWords);
+    const upset = hasAny(q, KB().rudeWords);
+    if (upset && !hits.length) { logQ(kind || 'q', q, 'upset', false); return reply([{ t: 'text', text: T('upset', lang) }]); }
     if (!hits.length) {
       logQ(kind || 'q', q, wantsAction ? 'no-change' : '', wantsAction);
       return reply([{ t: 'text', text: T(wantsAction ? 'noChangeBare' : 'unknown', lang) }]);
     }
     const parts = [];
+    if (upset) parts.push({ t: 'text', text: T('sorryShort', lang) });
     if (wantsAction) parts.push({ t: 'text', text: T('noChange', lang) });
     parts.push(...docParts(hits[0].d, lang));
     if (hits.length > 1) {
@@ -698,7 +706,7 @@
   .send:disabled{opacity:.45;cursor:default}
   .menu{width:44px;height:44px;border-radius:14px;border:1.5px solid #e2e8f0;background:#fff;color:#475569;display:flex;align-items:center;justify-content:center;flex:none}
   .foot{font-size:11px;color:#94a3b8;text-align:center;padding:0 10px 8px;background:#fff;flex:none}
-  @media (max-width:768px){
+  @media (max-width:768px), (max-height:500px) and (pointer:coarse){
     .fab{right:16px;bottom:calc(76px + env(safe-area-inset-bottom))}
     .fab.lift{bottom:calc(140px + env(safe-area-inset-bottom))}
     .panel{inset:0;width:auto;height:100vh;height:100dvh;border-radius:0;border:none;transform:translateY(16px);transform-origin:bottom center}
@@ -716,7 +724,7 @@
 
   function build() {
     // inline all:initial beats any page rule on the host, so nothing inherits into the panel
-    const host = h('div', { id: 'sahayak-host', style: 'all:initial' });
+    const host = h('div', { id: 'sahayak-host', style: 'all:initial;display:contents' });
     document.body.appendChild(host);
     shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
