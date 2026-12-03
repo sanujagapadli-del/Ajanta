@@ -350,12 +350,18 @@
       const pre = page === 'purchase-fms' ? 'PO' : page === 'service-fms' ? 'C' : 'Ord';
       ref = findRef(pre + '-' + q.replace('#', ''));
     }
-    state.awaiting = '';
+    if (state.awaiting === 'item' && !ref) state.awaiting = 'item-next'; else state.awaiting = '';
 
     if (isBlocked(q)) { logQ('blocked', q, 'blocked'); return reply([{ t: 'text', text: T('blocked', lang) }]); }
     if (hasAny(q, KB().refuseWords)) { logQ('blocked', q, 'refused'); return reply([{ t: 'text', text: T('refuse', lang) }]); }
     if (ref) return runLookup(ref, lang, q);
     if (hasAny(q, KB().pendingWords)) return runPending(lang, q);
+    if (state.awaiting === 'item-next') { state.awaiting = ''; if (!hasAny(q, KB().howWords)) return runStock(stockIntent(q + ' stock') || q, lang, q); }
+    const item = stockIntent(q);
+    if (item !== null) {
+      if (!item) { state.awaiting = 'item'; logQ('q', q, 'stock-ask', true); return reply([{ t: 'text', text: T('askItem', lang) }]); }
+      return runStock(item, lang, q);
+    }
     const live = liveIntent(q);
     if (live) return runLive(live.fn, lang, q);
     const countType = countIntent(q);
@@ -534,6 +540,42 @@
       }
       parts.push(asOfPart(r.asOf));
       if (r.page && r.page !== currentPage()) parts.push({ t: 'buttons', items: [{ label: pageTitle(r.page) + ' kholo', act: { k: 'nav', page: r.page } }] });
+      reply(parts);
+    } catch (e) { replyError(e, lang); }
+  }
+  // "<item name> ke kitne pcs hain" → item name (''), or null when it is not a stock question.
+  function stockIntent(q) {
+    if (!hasAny(q, KB().stockWords)) return null;
+    if (hasAny(q, KB().howWords) && !hasAny(q, KB().countWords)) return null; // "stock kaise dekhe" → the guide
+    const drop = new Set((KB().stockWords || []).concat(KB().stockFiller || [], KB().countWords || []).map(norm).filter(w => !w.includes(' ')));
+    const phrases = (KB().stockWords || []).map(norm).filter(w => w.includes(' '));
+    let t = ' ' + norm(q.replace(/(\d)\s*(?:"|''|inch)/gi, '$1 ')) + ' ';
+    phrases.forEach(ph => { t = t.split(' ' + ph + ' ').join(' '); });
+    return t.split(' ').filter(w => w && !drop.has(w)).join(' ');
+  }
+  async function runStock(item, lang, q) {
+    await typing(true);
+    try {
+      const r = await api('/api/sahayak/stock?q=' + encodeURIComponent(item));
+      logQ('lookup', q, 'stock:' + item.slice(0, 60), !r.noAccess && (r.matches.length > 0 || r.similar.length > 0));
+      if (r.noAccess) return reply([{ t: 'text', text: T('statsNoAccess', lang, { page: pageTitle('stock') }) }, asOfPart(r.asOf)]);
+      const line = x => x.name + ' (' + x.code + ') — ' + (x.stock > 0 ? x.stock + ' ' + x.uom : 'stock nahi') + (x.price ? ' — ' + inr(x.price) : '');
+      const parts = [];
+      if (r.matches.length === 1) {
+        const m = r.matches[0];
+        parts.push({ t: 'title', text: m.name + ' (' + m.code + ')' });
+        parts.push({ t: 'list', items: [m.stock > 0 ? 'Stock: ' + m.stock + ' ' + m.uom : 'Stock nahi hai (' + m.stock + ' ' + m.uom + ')', m.price ? 'Price: ' + inr(m.price) : ''].filter(Boolean) });
+      } else if (r.matches.length > 1) {
+        parts.push({ t: 'title', text: 'Ye item mile:' }, { t: 'list', items: r.matches.map(line) });
+      } else {
+        parts.push({ t: 'text', text: T('itemNotFound', lang, { q: item }) });
+      }
+      const noneInStock = !r.matches.length || r.matches.every(x => x.stock <= 0);
+      if (r.similar.length && noneInStock) parts.push({ t: 'note', text: 'Milte-julte item jinka stock hai:' }, { t: 'list', items: r.similar.map(line) });
+      if (!r.matches.length && !r.similar.length) parts.push({ t: 'text', text: T('askItem', lang) });
+      if (r.priceShown && [...r.matches, ...r.similar].some(x => x.price == null)) parts.push({ t: 'note', text: 'Jahan price nahi likha, wo item Price List me is naam se nahi mila.' });
+      parts.push(asOfPart(r.asOf));
+      if (currentPage() !== 'stock') parts.push({ t: 'buttons', items: [{ label: pageTitle('stock') + ' kholo', act: { k: 'nav', page: 'stock' } }] });
       reply(parts);
     } catch (e) { replyError(e, lang); }
   }

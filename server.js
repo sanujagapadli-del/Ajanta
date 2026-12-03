@@ -21680,6 +21680,59 @@ app.get('/api/sahayak/stats', requireAuth, rateLimit(req => 'sahayak-stats:' + r
   } catch (err) { sendServerError(res, err); }
 });
 
+// "Ceiling Fan 24" Super Ivory ke kitne pcs hain" (client 2026-12-03): live IMS stock of the item, and
+// when it is missing / 0, similar items that have stock. Price = selling price from the Price List
+// (never purchase cost), only for logins that may open the Price List. Stock needs Stock access.
+const sahayakItemWords = s => String(s || '').toLowerCase().replace(/(\d)\s*("|''|inch|in\b)/g, '$1 ').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim().split(' ').filter(Boolean);
+function sahayakWordHit(q, w) {
+  if (q === w) return true;
+  if (/^\d+$/.test(q) || /^\d+$/.test(w)) return false;
+  if (q.length >= 3 && w.length >= 3 && (w.startsWith(q) || q.startsWith(w))) return true;
+  if (q.length < 5 || Math.abs(q.length - w.length) > 1) return false;
+  let i = 0, j = 0, d = 0; // one letter missing / extra / wrong ("ivroy" no, "ivry" / "ivoryy" / "ivary" yes)
+  while (i < q.length && j < w.length) {
+    if (q[i] === w[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (q.length > w.length) i++; else if (w.length > q.length) j++; else { i++; j++; }
+  }
+  return d + (q.length - i) + (w.length - j) <= 1;
+}
+app.get('/api/sahayak/stock', requireAuth, rateLimit(req => 'sahayak-stock:' + req.session.userId, 30, 60000), requireSahayak, async (req, res) => {
+  try {
+    const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS asOf");
+    const base = { asOf: now.asOf, page: 'stock' };
+    if (!(await canAccessStock(req))) return res.json({ ...base, noAccess: true });
+    const qWords = Array.from(new Set(sahayakItemWords(String(req.query.q || '').slice(0, 120))));
+    if (!qWords.length) return res.json({ ...base, matches: [], similar: [] });
+    const [items] = await withStockTable(() => db.query("SELECT item_code, description, uom, current_stock, DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i') AS updated_at FROM ajanta_stock_items"));
+    const scored = items.map(it => {
+      const w = sahayakItemWords(it.description + ' ' + it.item_code);
+      const hit = qWords.filter(q => w.some(x => sahayakWordHit(q, x))).length;
+      return { it, hit, score: hit / qWords.length - 0.01 * Math.max(0, w.length - hit), exact: w.join(' ') === qWords.join(' ') };
+    }).filter(x => x.hit > 0);
+    scored.sort((a, b) => b.score - a.score);
+    let matches = scored.filter(x => x.hit === qWords.length);
+    const exact = matches.find(x => x.exact);
+    if (exact) matches = [exact];
+    matches = matches.slice(0, 5);
+    const inMatch = new Set(matches.map(x => x.it.item_code));
+    const need = Math.max(1, Math.ceil(qWords.length / 2));
+    const similar = scored.filter(x => !inMatch.has(x.it.item_code) && x.hit >= need && Number(x.it.current_stock) > 0).slice(0, 6);
+    // selling price from the Price List — same words in any order
+    let priceOf = () => null;
+    let priceShown = false;
+    if (await canAccessPriceCatalogue(req)) {
+      priceShown = true;
+      const [pl] = await withPriceListTable(() => db.query('SELECT product_name, price FROM o2d_price_list WHERE price IS NOT NULL AND price > 0'));
+      const key = s => sahayakItemWords(s).sort().join(' ');
+      const byKey = new Map(pl.map(r => [key(r.product_name), Number(r.price)]));
+      priceOf = desc => byKey.has(key(desc)) ? byKey.get(key(desc)) : null;
+    }
+    const out = x => ({ code: x.it.item_code, name: x.it.description, uom: x.it.uom || 'PCS', stock: Number(x.it.current_stock) || 0, updatedAt: x.it.updated_at, price: priceOf(x.it.description) });
+    res.json({ ...base, q: qWords.join(' '), priceShown, matches: matches.map(out), similar: similar.map(out) });
+  } catch (err) { sendServerError(res, err); }
+});
+
 // "Mere pending kaam": own open checklist / delegation tasks + FMS items whose
 // current step lists this user as a doer. Counts + a few titles, nothing else.
 app.get('/api/sahayak/my-pending', requireAuth, rateLimit(req => 'sahayak-pend:' + req.session.userId, 12, 60000), requireSahayak, async (req, res) => {

@@ -64,6 +64,8 @@ window.SAHAYAK_KB = {
     ordersNote: { hi: 'Order value = rate x qty (cancel hue item chhod kar), jaise MD Summary me.', en: 'Order value = rate x qty (cancelled items left out), same as MD Summary.' },
     statsNoAccess: { hi: 'Ye ginti sirf unhe dikhti hai jinke paas {page} ka access hai.', en: 'These figures are shown only to logins with {page} access.' },
     salesNote: { hi: 'Sale = us din bane bill (O2D ka Make Bill step) ka amount, jaise MD Summary me.', en: 'Sales = amount of bills made (O2D Make Bill step), same as MD Summary.' },
+    askItem: { hi: 'Kis item ka stock dekhna hai? Item ka naam likhiye, jaise: Ceiling Fan 24 Super Ivory', en: 'Which item? Type its name, for example: Ceiling Fan 24 Super Ivory' },
+    itemNotFound: { hi: '"{q}" naam ka item Stock me nahi mila.', en: 'No item named "{q}" in Stock.' },
     nothingPending: { hi: 'Aapka koi kaam pending nahi hai. Badhiya!', en: 'Nothing is pending for you.' }
   },
 
@@ -119,6 +121,9 @@ window.SAHAYAK_KB = {
   thanksWords: ['thanks', 'thank you', 'thanku', 'thx', 'dhanyavad', 'dhanyawad', 'shukriya', 'धन्यवाद'],
   // "How many are running" questions -> live counts per FMS.
   countWords: ['kitne', 'kitni', 'kitna', 'kitnee', 'kitane', 'ketne', 'count', 'total', 'kul', 'how many', 'how much', 'ginti', 'sankhya', 'कितने', 'कितनी', 'कितना', 'कुल'],
+  // Item stock (server route /api/sahayak/stock). These words are removed to leave the item name.
+  stockWords: ['stock', 'stok', 'stoke', 'pcs', 'piece', 'pieces', 'peace', 'peices', 'nag', 'available', 'availabel', 'avilable', 'avail', 'availability', 'maal hai', 'kitna maal', 'qty', 'quantity', 'स्टॉक', 'पीस', 'उपलब्ध', 'नग'],
+  stockFiller: ['iske', 'iska', 'iski', 'iskaa', 'uske', 'uska', 'item', 'product', 'model', 'abhi', 'kitne', 'kitna', 'kitni', 'hai', 'hain', 'h', 'he', 'ka', 'ki', 'ke', 'me', 'mein', 'mai', 'maal', 'kya', 'batao', 'bataiye', 'how', 'many', 'much', 'is', 'are', 'in', 'of', 'the', 'available', 'have', 'we', 'do', 'kitne', 'godown', 'warehouse', 'के', 'की', 'का', 'है', 'में', 'कितने', 'कितना', 'इसके'],
   // Live figures (server route /api/sahayak/stats). Spelling mistakes on purpose.
   liveWords: {
     orders: ['order', 'orders', 'ordar', 'odar', 'ordr', 'oder', 'ordre', 'aadesh', 'ऑर्डर', 'आर्डर', 'ओडर'],
