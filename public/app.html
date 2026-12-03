@@ -15512,8 +15512,10 @@ function renderO2dActiveView() {
 function o2dPendingItems() {
   const q = (document.getElementById('o2dSearch').value || '').trim().toLowerCase();
   const out = [];
+  // Items parked in 📦 Stock kam (since 2026-12-03) show there, not here — unless ✕ hataya (then it's a lost sale).
+  const parked = new Set(((o2dShort && o2dShort.rows) || []).filter(s => s.status !== 'dropped').map(s => s.parent_order_no + '|' + s.product));
   (o2dData || []).forEach(o => (o.products || []).forEach(p => {
-    if (p.availability !== 'No') return;
+    if (p.availability !== 'No' || parked.has(o.orderNo + '|' + p.productName)) return;
     const qty = Number(p.qty) || 0, rate = Number(p.rate) || 0;
     const gc = (o.steps || [])[1] || {};
     const r = { orderNo: o.orderNo, orderDate: String(o.timestamp || ''), leftOn: gc.actual || '', party: o.counterName || '', area: o.area || '', orderBy: o.orderBy || '',
@@ -15542,7 +15544,7 @@ function o2dShortHtml() {
   const head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 16px 6px">
       <div style="font-size:15px;font-weight:800;color:var(--gray-900)">📦 Stock kam — rakhe hue items <span style="font-size:12px;font-weight:600;color:var(--gray-500)">(${pend.length})</span></div>
       <button class="btn btn-sm btn-outline" style="margin-left:auto" onclick="exportO2dPendingItems()" title="Pending orders sheet — Stock kam + Not Available + Hold, party-wise">⬇ Pending Excel</button>
-      <div style="font-size:12px;color:var(--gray-500);flex-basis:100%">Good Check pe stock kam tha to bache hue pcs yahan rakhe jaate hain — <b>order nahi banta</b>. Maal aa jaye to <b>▶ Order banao</b> dabao: naya order (jaise Ord-0450-P1) <b>step 1 (Accounts)</b> se shuru hoga, party / rate / baaki sab purane order se — kuch bharna nahi.</div></div>`;
+      <div style="font-size:12px;color:var(--gray-500);flex-basis:100%">Good Check pe stock kam tha ya item <b>Not Available</b> tha (baaki item aage gaye) to bache hue pcs yahan rakhe jaate hain — <b>order nahi banta</b>. Maal aa jaye to <b>▶ Order banao</b> dabao: naya order (jaise Ord-0450-P1) <b>step 1 (Accounts)</b> se shuru hoga, party / rate / baaki sab purane order se — kuch bharna nahi.</div></div>`;
   const groupHtml = Object.entries(groups).map(([parent, list]) => `<div style="margin:8px 16px;border:1px solid var(--gray-200);border-radius:12px;background:var(--surface);overflow:hidden">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;background:var(--gray-50);border-bottom:1px solid var(--gray-200)">
         <b>${esc(list[0].party || '—')}</b><span style="font-size:12px;color:var(--gray-500)">· order ${esc(parent)} · ${esc(fmtDateDMY(list[0].created_at.slice(0, 10)))}</span>

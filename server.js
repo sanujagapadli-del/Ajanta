@@ -9755,6 +9755,8 @@ async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
     keyRows.forEach((r, i) => { if ((r[qOffset] || '') === orderNo) gc.push(written[O2D_DATA_START_ROW + i] || r[gcIdx] || ''); });
     allNotAvailable = gc.length > 0 && gc.every(s => s === 'No');
   }
+  // Some items Not Available while the rest go ahead → the PUT step route parks those items in 📦 Stock kam.
+  const notAvailableRows = stepNum === 2 && !allNotAvailable ? targetRows.filter(rn => (perRowStatus[rn] || defaultStatus) === 'No') : [];
 
   // Point 1 — partial dispatch: fewer pieces were available than ordered.
   // Shrink this row's own qty to what's actually available (it proceeds
@@ -9839,7 +9841,7 @@ async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
     }
   }
 
-  return { rowsUpdated: targetRows.length, counterName, allNotAvailable };
+  return { rowsUpdated: targetRows.length, counterName, allNotAvailable, notAvailableRows };
 }
 
 // Step 3 ("Call Made By CRM When Add More Order") — CRM calls the dealer to
@@ -9960,7 +9962,7 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
     if (!(await assertIsStepDoer(res, 'o2d_step_doers', stepNum, req.session.userId, req.session.role))) return;
     if (await o2dOrderOnHold(orderNo)) return res.status(409).json({ error: 'Order is on Hold — resume it first' });
     const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
-    const { rowsUpdated, counterName, allNotAvailable } = await writeO2dStepForOrder(sheetsApi, orderNo, stepNum, { ...req.body, _userId: req.session.userId });
+    const { rowsUpdated, counterName, allNotAvailable, notAvailableRows } = await writeO2dStepForOrder(sheetsApi, orderNo, stepNum, { ...req.body, _userId: req.session.userId });
     if (rowsUpdated === -1) return res.status(400).json({ error: 'Invalid step number' });
     if (rowsUpdated === 0) return res.status(404).json({ error: `No pending rows for this step under order ${orderNo}` });
     // Every item Not Available → 📦 Hold — Stock nahi, not Cancelled (client 2026-12-03). getO2dOrders reads
@@ -9970,6 +9972,28 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
         `INSERT INTO o2d_order_flags (order_no, on_hold, hold_reason, hold_type, hold_by, hold_at) VALUES (?,1,?,'stock',?,NOW())
          ON DUPLICATE KEY UPDATE on_hold=1, hold_reason=VALUES(hold_reason), hold_type='stock', hold_by=VALUES(hold_by), hold_at=VALUES(hold_at)`,
         [orderNo, 'Stock nahi — saare item Not Available (Good Check)', req.session.name || '']));
+    }
+    // Some items Not Available, the rest go ahead (client 2026-12-03: "jo ek stock nahi tha vah bach gaya … order hi
+    // cancel ho gaya") — the left-out item waits in 📦 Stock kam (full qty) for ▶ Order banao when stock comes,
+    // instead of only being struck through on an order that later shows Dispatched.
+    if (stepNum === 2 && notAvailableRows && notAvailableRows.length) {
+      try {
+        const minRow = Math.min(...notAvailableRows), maxRow = Math.max(...notAvailableRows);
+        const wide = await sheetsApi.spreadsheets.values.get({
+          spreadsheetId: O2D_SHEET_ID, range: `'${O2D_TAB}'!B${minRow}:R${maxRow}`, valueRenderOption: 'UNFORMATTED_VALUE' });
+        const wideRows = wide.data.values || [];
+        const bOffset = colToIdx('B');
+        await ensureO2dShortItems();
+        for (const rn of notAvailableRows) {
+          const wr = wideRows[rn - minRow] || [];
+          const g = col => wr[colToIdx(col) - bOffset];
+          if (g('Q') !== orderNo || !(Number(g('O')) > 0)) continue;
+          const b2p = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'].map(c => g(c) == null ? '' : g(c));
+          await db.query('INSERT INTO o2d_short_items (parent_order_no, party, product, qty, rate, row_json, created_by) VALUES (?,?,?,?,?,?,?)',
+            [orderNo, String(g('C') || '').slice(0, 255), String(g('M') || '').slice(0, 255), Number(g('O')) || 0, Number(g('N')) || 0,
+              JSON.stringify(b2p), req.session.userId || null]);
+        }
+      } catch (e) { console.error('O2D not-available → stock kam:', e.message); }
     }
 
     // Make Bill (step 4) — WhatsApp the dealer as soon as the invoice is
