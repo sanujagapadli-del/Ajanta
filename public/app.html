@@ -28229,6 +28229,7 @@ function shRefLabel(ref) {
   if (ref === 'upset') return 'naraz / gussa (maafi maangi)';
   if (ref === 'no-change') return 'badlav maanga (mana)';
   if (ref === 'pending') return 'pending kaam dikhaye';
+  if (ref.startsWith('summary:')) return 'ginti dikhayi (' + ref.slice(8) + ')';
   if (ref.startsWith('status:')) return 'status: ' + ref.slice(7);
   if (ref.startsWith('note:')) { const n = shNotes.find(x => 'note:' + x.id === ref); return 'note: ' + (n ? n.question : ref.slice(5)); }
   if (ref.startsWith('guide:')) { const pg = ref.slice(6).split(':')[0]; return 'guide: ' + (pageTitles[pg] || pg); }
@@ -33623,7 +33624,7 @@ function loadSahayakLater() {
   if (!ME || !ME.sahayak || window.Sahayak) return;
   const go = () => {
     const add = src => new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
-    add('/sahayak-kb.js?v=6').then(() => add('/sahayak.js?v=6')).then(() => window.Sahayak && window.Sahayak.boot(ME)).catch(() => {});
+    add('/sahayak-kb.js?v=7').then(() => add('/sahayak.js?v=7')).then(() => window.Sahayak && window.Sahayak.boot(ME)).catch(() => {});
   };
   if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 1500);
 }

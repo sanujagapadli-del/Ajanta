@@ -21408,6 +21408,40 @@ app.get('/api/sahayak/lookup', requireAuth, rateLimit(req => 'sahayak-look:' + r
   } catch (err) { sendServerError(res, err); }
 });
 
+// "Kitne order chal rahe hain" (client 2026-12-03): open counts per FMS — total, on hold and
+// how many wait at each step — from the same cached lists. Only FMS pages this login can open.
+function sahayakStepCounts(items, stepOf) {
+  const by = new Map();
+  items.forEach(x => { const s = stepOf(x); if (!s) return; const k = s.n + '|' + s.label; by.set(k, (by.get(k) || 0) + 1); });
+  return Array.from(by.entries()).map(([k, count]) => { const [n, label] = k.split('|'); return { n: Number(n), label, count }; }).sort((a, b) => a.n - b.n);
+}
+app.get('/api/sahayak/summary', requireAuth, rateLimit(req => 'sahayak-sum:' + req.session.userId, 20, 60000), requireSahayak, async (req, res) => {
+  try {
+    const want = ['o2d', 'sfms', 'purchase'].includes(req.query.type) ? [req.query.type] : ['o2d', 'sfms', 'purchase'];
+    const out = [];
+    for (const type of want) {
+      const pageKey = { o2d: 'o2d-fms', purchase: 'purchase-fms', sfms: 'service-fms' }[type];
+      if (!await hasPageGrant(req, pageKey)) { out.push({ type, page: pageKey, noAccess: true }); continue; }
+      try {
+        if (type === 'o2d') {
+          const open = (await getO2dOrders()).filter(o => !o.closed && o.currentStep < o.steps.length);
+          const going = open.filter(o => !o.onHold);
+          out.push({ type, page: pageKey, open: open.length, hold: open.length - going.length, steps: sahayakStepCounts(going, o => o.steps[o.currentStep]) });
+        } else if (type === 'purchase') {
+          const open = (await getPurchasePOs()).filter(o => !o.closed && o.currentStep < o.steps.length);
+          out.push({ type, page: pageKey, open: open.length, hold: 0, steps: sahayakStepCounts(open, o => o.steps[o.currentStep]) });
+        } else {
+          const lines = (await sfmsFetchComplaints()).filter(c => !c.closed);
+          const complaints = new Set(lines.map(c => c.groupNo)).size;
+          out.push({ type, page: pageKey, open: complaints, lines: lines.length, hold: 0,
+            steps: sahayakStepCounts(lines, c => { const st = sahayakSfmsStatus(c); return st.step; }) });
+        }
+      } catch (e) { console.error('sahayak summary ' + type + ':', e.message); out.push({ type, page: pageKey, failed: true }); }
+    }
+    res.json({ results: out });
+  } catch (err) { sendServerError(res, err); }
+});
+
 // "Mere pending kaam": own open checklist / delegation tasks + FMS items whose
 // current step lists this user as a doer. Counts + a few titles, nothing else.
 app.get('/api/sahayak/my-pending', requireAuth, rateLimit(req => 'sahayak-pend:' + req.session.userId, 12, 60000), requireSahayak, async (req, res) => {

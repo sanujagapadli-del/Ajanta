@@ -354,6 +354,8 @@
     if (hasAny(q, KB().refuseWords)) { logQ('blocked', q, 'refused'); return reply([{ t: 'text', text: T('refuse', lang) }]); }
     if (ref) return runLookup(ref, lang, q);
     if (hasAny(q, KB().pendingWords)) return runPending(lang, q);
+    const countType = countIntent(q);
+    if (countType) return runSummary(countType, lang, q);
     if (hasAny(q, KB().offTopicWords)) { logQ('blocked', q, 'off-topic'); return reply([{ t: 'text', text: T('offTopic', lang) }]); }
 
     const words = tokens(q);
@@ -396,6 +398,44 @@
       const res = await api('/api/sahayak/my-pending');
       logQ('chip', q, 'pending', true);
       reply(pendingParts(res, lang));
+    } catch (e) { replyError(e, lang); }
+  }
+  // "kitne order chal rahe hain" → 'o2d'; "kitni complaint" → 'sfms'; "kitne PO" → 'purchase'; "sab FMS me kitne" → 'all'.
+  function countIntent(q) {
+    if (!hasAny(q, KB().countWords)) return '';
+    const t = new Set(tokens(q));
+    const types = [];
+    if (t.has('order')) types.push('o2d');
+    if (t.has('complaint')) types.push('sfms');
+    if (t.has('purchase') || t.has('indent')) types.push('purchase');
+    if (types.length === 1) return types[0];
+    if (types.length > 1 || t.has('fms')) return 'all';
+    return '';
+  }
+  const SUM_NAME = { o2d: 'O2D order', sfms: 'Service complaint', purchase: 'Purchase PO' };
+  function summaryParts(res, lang) {
+    const parts = [], pages = [];
+    (res.results || []).forEach(r => {
+      const name = SUM_NAME[r.type] || r.type;
+      if (r.noAccess) { parts.push({ t: 'text', text: name + ': ' + T('refNoAccess', lang) }); return; }
+      if (r.failed) { parts.push({ t: 'text', text: name + ': ' + T('busy', lang) }); return; }
+      if (!r.open) { parts.push({ t: 'text', text: T('summaryNone', lang, { what: name }) }); return; }
+      parts.push({ t: 'title', text: name + ': ' + r.open + ' chal rahe hain' + (r.lines && r.lines !== r.open ? ' (' + r.lines + ' product line)' : '') });
+      const items = [];
+      if (r.hold) items.push('Hold par: ' + r.hold);
+      (r.steps || []).forEach(s => items.push('Step ' + s.n + ' ' + s.label + ': ' + s.count));
+      if (items.length) parts.push({ t: 'list', items });
+      if (r.page && r.page !== currentPage()) pages.push(r.page);
+    });
+    if (pages.length) parts.push({ t: 'buttons', items: pages.map(pg => ({ label: pageTitle(pg) + ' kholo', act: { k: 'nav', page: pg } })) });
+    return parts;
+  }
+  async function runSummary(type, lang, q) {
+    await typing(true);
+    try {
+      const res = await api('/api/sahayak/summary' + (type === 'all' ? '' : '?type=' + type));
+      logQ('lookup', q, 'summary:' + type, true);
+      reply(summaryParts(res, lang));
     } catch (e) { replyError(e, lang); }
   }
   function replyError(e, lang) {

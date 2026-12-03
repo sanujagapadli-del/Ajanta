@@ -59,6 +59,7 @@ window.SAHAYAK_KB = {
     offline: { hi: 'Internet nahi hai. Connection aane par dobara try kijiye.', en: 'No internet. Please try again when you are back online.' },
     tooLong: { hi: 'Sawaal chhota likhiye (300 akshar tak).', en: 'Please keep the question short (up to 300 characters).' },
     alsoSee: { hi: 'Ye bhi dekhiye:', en: 'See also:' },
+    summaryNone: { hi: '{what}: abhi koi khula nahi hai.', en: '{what}: nothing open right now.' },
     nothingPending: { hi: 'Aapka koi kaam pending nahi hai. Badhiya!', en: 'Nothing is pending for you.' }
   },
 
@@ -112,6 +113,8 @@ window.SAHAYAK_KB = {
   howWords: ['kaise', 'kese', 'how', 'kya', 'kyu', 'kyun', 'kab', 'kaun', 'kaha', 'kahan', 'tarika', 'process'],
   greetWords: ['hi', 'hii', 'hello', 'helo', 'hey', 'namaste', 'namaskar', 'ram ram', 'good morning', 'gm', 'नमस्ते'],
   thanksWords: ['thanks', 'thank you', 'thanku', 'thx', 'dhanyavad', 'dhanyawad', 'shukriya', 'धन्यवाद'],
+  // "How many are running" questions -> live counts per FMS.
+  countWords: ['kitne', 'kitni', 'kitna', 'count', 'total', 'how many', 'ginti', 'sankhya', 'कितने', 'कितनी'],
   pendingWords: ['mere pending', 'mera pending', 'pending kaam', 'pending task', 'baki kaam', 'baaki kaam', 'mera kaam', 'mere kaam', 'my pending', 'my tasks', 'my work'],
 
   // Page guides: how to use each ERP page (first guide of a page answers "Ye page kaise use karein"). Shape:
