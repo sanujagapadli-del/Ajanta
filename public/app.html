@@ -33459,8 +33459,19 @@ async function handleTransfer(id, action) {
   }
 }
 
-init();
+init().then(loadSahayakLater, () => {});
 setDefaultMISDates();
+
+// Ajanta Sahayak help panel (2026-12-03) — only for logins the server allows (ME.sahayak);
+// its two small files load after the page is idle, so the ERP itself never waits for them.
+function loadSahayakLater() {
+  if (!ME || !ME.sahayak || window.Sahayak) return;
+  const go = () => {
+    const add = src => new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+    add('/sahayak-kb.js?v=1').then(() => add('/sahayak.js?v=1')).then(() => window.Sahayak && window.Sahayak.boot(ME)).catch(() => {});
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 1500);
+}
 
 </script>
 

@@ -680,7 +680,9 @@ const RESTRICTABLE_PAGES = ['asmp', 'mis', 'users', 'records', 'service-fms', 'o
   // Replacement FMS — entry ki details edit (party, items, defect…), bina Admin ke (client 2026-11-27, Gulshan).
   'repl-edit',
   // Stock (IMS) — duplicate item ko sahi item me 🔀 Merge, bina Admin ke (client 2026-11-28).
-  'stock-merge'];
+  'stock-merge',
+  // Ajanta Sahayak help panel (2026-12-03) — read from the raw grant in sahayakAllowed, so admins don't get it by role.
+  'sahayak'];
 // page_access of the signed-in user: read by requireAuth already, else one query.
 async function sessionPageAccessRaw(req) {
   if (req.session && Object.prototype.hasOwnProperty.call(req.session, 'pageAccessRaw')) return req.session.pageAccessRaw;
@@ -1549,6 +1551,7 @@ app.get('/api/me', requireAuth, async (req, res) => {
     // Anyone with counters in the Beat sees the Beat page (own beat).
     try { const [[b]] = await db.query('SELECT 1 AS y FROM beat_counters WHERE user_id=? AND active=1 LIMIT 1', [req.session.userId]); rows[0].has_beat = !!b; }
     catch (e) { rows[0].has_beat = false; }
+    try { rows[0].sahayak = await sahayakAllowed(req); } catch (e) { rows[0].sahayak = false; }
     res.json(rows[0]);
   } catch (err) { sendServerError(res, err); }
 });
@@ -21187,6 +21190,257 @@ app.put('/api/link-page/:key', requireAuth, requireAdmin, async (req, res) => {
     if (url && !/^https:\/\/\S+$/i.test(url)) return res.status(400).json({ error: 'Link https:// se shuru hona chahiye' });
     await setAppSetting(`link_page_${key}`, url);
     res.json({ success: true, url });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// ══════════════════════════════════════════════════════
+// AJANTA SAHAYAK (2026-12-03) — in-app help panel. No outside service: the
+// search runs in the browser over fms-flows.js + public/sahayak-kb.js + the
+// notes below. The server only keeps notes, logs questions (30 days) and
+// answers read-only status lookups (Ord- / PO- / C- numbers, my pending work)
+// from the same cached FMS lists the pages use. Nothing here writes FMS data.
+// Who: the logins in SAHAYAK_EMAILS, plus anyone with the 'sahayak' Access
+// tick (raw grant — being admin alone doesn't turn it on).
+// ══════════════════════════════════════════════════════
+const SAHAYAK_EMAILS = ['admin@ajantaelectronics.com'];
+const SAHAYAK_LOG_DAYS = 30;
+const _sahayakAccess = new Map(); // userId -> { ok, ts }
+async function sahayakAllowed(req) {
+  if (!req.session || req.session.role === 'vendor') return false;
+  const uid = req.session.userId;
+  const c = _sahayakAccess.get(uid);
+  if (c && Date.now() - c.ts < 60000) return c.ok;
+  const [[u]] = await db.query('SELECT email, page_access FROM users WHERE id=?', [uid]);
+  let ok = false;
+  if (u) {
+    if (SAHAYAK_EMAILS.includes(String(u.email || '').trim().toLowerCase())) ok = true;
+    else { try { const a = JSON.parse(u.page_access || '[]'); ok = Array.isArray(a) && a.includes('sahayak'); } catch (e) { ok = false; } }
+  }
+  _sahayakAccess.set(uid, { ok, ts: Date.now() });
+  return ok;
+}
+async function requireSahayak(req, res, next) {
+  try {
+    if (await sahayakAllowed(req)) return next();
+    res.status(403).json({ error: 'Sahayak aapke login par chalu nahi hai.' });
+  } catch (err) { sendServerError(res, err); }
+}
+
+let _sahayakTablesOk = false;
+async function ensureSahayakTables() {
+  if (_sahayakTablesOk) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sahayak_notes (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      page VARCHAR(40) NOT NULL DEFAULT '',
+      question VARCHAR(300) NOT NULL,
+      keywords VARCHAR(500) NOT NULL DEFAULT '',
+      answer TEXT NOT NULL,
+      updated_by VARCHAR(100),
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sahayak_log (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT,
+      user_name VARCHAR(100),
+      chat_id VARCHAR(40) NOT NULL DEFAULT '',
+      page VARCHAR(40) NOT NULL DEFAULT '',
+      kind VARCHAR(12) NOT NULL DEFAULT 'q',
+      question VARCHAR(500) NOT NULL,
+      answer_ref VARCHAR(120) NOT NULL DEFAULT '',
+      answered TINYINT NOT NULL DEFAULT 1,
+      resolved TINYINT NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_created (created_at),
+      INDEX idx_open (answered, resolved)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  _sahayakTablesOk = true;
+}
+const sahayakStr = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max);
+const sahayakPage = v => (String(v || '').toLowerCase().match(/^[a-z0-9-]{1,40}$/) || [''])[0];
+
+app.get('/api/sahayak/me', requireAuth, async (req, res) => {
+  try { res.json({ enabled: await sahayakAllowed(req), name: req.session.name || '' }); }
+  catch (err) { sendServerError(res, err); }
+});
+
+// Notes: everyone with Sahayak reads them (they feed the search); only admin edits.
+app.get('/api/sahayak/notes', requireAuth, requireSahayak, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    const [rows] = await db.query(`SELECT id, page, question, keywords, answer, updated_by,
+      DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i') AS updated_at FROM sahayak_notes ORDER BY page, question LIMIT 2000`);
+    res.json({ notes: rows });
+  } catch (err) { sendServerError(res, err); }
+});
+app.post('/api/sahayak/notes', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    const b = req.body || {};
+    const question = sahayakStr(b.question, 300), answer = sahayakStr(b.answer, 4000);
+    const keywords = sahayakStr(b.keywords, 500), page = sahayakPage(b.page);
+    if (!question || !answer) return res.status(400).json({ error: 'Sawaal aur jawab dono bharein' });
+    const id = parseInt(b.id, 10);
+    if (id > 0) {
+      const [r] = await db.query('UPDATE sahayak_notes SET page=?, question=?, keywords=?, answer=?, updated_by=? WHERE id=?',
+        [page, question, keywords, answer, req.session.name || '', id]);
+      if (!r.affectedRows) return res.status(404).json({ error: 'Note nahi mila' });
+      return res.json({ success: true, id });
+    }
+    const [r] = await db.query('INSERT INTO sahayak_notes (page, question, keywords, answer, updated_by) VALUES (?,?,?,?,?)',
+      [page, question, keywords, answer, req.session.name || '']);
+    res.json({ success: true, id: r.insertId });
+  } catch (err) { sendServerError(res, err); }
+});
+app.delete('/api/sahayak/notes/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    await db.query('DELETE FROM sahayak_notes WHERE id=?', [parseInt(req.params.id, 10) || 0]);
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// Question log — one row per question. Old rows go after SAHAYAK_LOG_DAYS,
+// checked at most every 6 h per instance (no cron, no extra CPU).
+let _sahayakPurgedAt = 0;
+app.post('/api/sahayak/log', requireAuth, rateLimit(req => 'sahayak-log:' + req.session.userId, 40, 60000), requireSahayak, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    const b = req.body || {};
+    const question = sahayakStr(b.question, 500);
+    if (!question) return res.status(400).json({ error: 'Khali sawaal' });
+    const kind = ['q', 'chip', 'lookup', 'blocked'].includes(b.kind) ? b.kind : 'q';
+    await db.query(`INSERT INTO sahayak_log (user_id, user_name, chat_id, page, kind, question, answer_ref, answered)
+      VALUES (?,?,?,?,?,?,?,?)`, [req.session.userId, req.session.name || '', sahayakStr(b.chatId, 40).replace(/[^\w-]/g, ''),
+      sahayakPage(b.page), kind, question, sahayakStr(b.answerRef, 120), b.answered === false ? 0 : 1]);
+    if (Date.now() - _sahayakPurgedAt > 6 * 3600000) {
+      _sahayakPurgedAt = Date.now();
+      db.query('DELETE FROM sahayak_log WHERE created_at < DATE_SUB(NOW(), INTERVAL ? DAY)', [SAHAYAK_LOG_DAYS])
+        .catch(e => console.error('sahayak purge:', e.message));
+    }
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
+// Admin review: ?view=unanswered (grouped, not yet marked handled) or ?view=chats.
+app.get('/api/sahayak/log', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    if (req.query.view === 'unanswered') {
+      const [rows] = await db.query(`SELECT MIN(id) AS id, LOWER(question) AS qkey, MAX(question) AS question, COUNT(*) AS times,
+          GROUP_CONCAT(DISTINCT page) AS pages, GROUP_CONCAT(DISTINCT user_name) AS people,
+          DATE_FORMAT(MAX(created_at),'%Y-%m-%d %H:%i') AS last_at
+        FROM sahayak_log WHERE answered=0 AND resolved=0 GROUP BY LOWER(question) ORDER BY MAX(created_at) DESC LIMIT 500`);
+      return res.json({ rows });
+    }
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 1), SAHAYAK_LOG_DAYS);
+    const [rows] = await db.query(`SELECT id, user_name, chat_id, page, kind, question, answer_ref, answered,
+        DATE_FORMAT(created_at,'%Y-%m-%d %H:%i') AS created_at
+      FROM sahayak_log WHERE created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) ORDER BY created_at DESC, id DESC LIMIT 3000`, [days]);
+    res.json({ rows });
+  } catch (err) { sendServerError(res, err); }
+});
+// Marks every copy of that question handled (e.g. a note was added for it).
+app.post('/api/sahayak/log/resolve', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSahayakTables();
+    const question = sahayakStr((req.body || {}).question, 500);
+    if (!question) return res.status(400).json({ error: 'Sawaal nahi mila' });
+    const [r] = await db.query('UPDATE sahayak_log SET resolved=1 WHERE answered=0 AND LOWER(question)=LOWER(?)', [question]);
+    res.json({ success: true, updated: r.affectedRows });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// ── Read-only status ──
+// "Ord-552", "ord 0552", "PO-99", "c-228", "C-228-1" → { type, num, line }.
+function sahayakParseRef(q) {
+  const m = String(q || '').trim().match(/^(ord(?:er)?|po|c|complaint)[\s\-_#.:]*0*(\d{1,6})(?:[\s\-]+(\d{1,3}))?$/i);
+  if (!m) return null;
+  const p = m[1].toLowerCase();
+  const type = p.startsWith('ord') ? 'o2d' : p === 'po' ? 'purchase' : 'sfms';
+  return { type, num: Number(m[2]), line: m[3] ? Number(m[3]) : null };
+}
+const sahayakRefNum = s => { const m = String(s || '').match(/(\d+)/); return m ? Number(m[1]) : NaN; };
+function sahayakStepInfo(step) {
+  if (!step) return null;
+  const names = (step.doers || []).map(d => d.name).filter(Boolean);
+  return { n: step.n, label: step.label, doers: names.length ? names : (step.doer ? [step.doer] : []), planned: step.planned || '' };
+}
+function sahayakO2dStatus(o) {
+  const base = { type: 'o2d', id: o.orderNo, party: o.counterName || '', page: 'o2d-fms', totalSteps: o.steps.length };
+  if (o.cancelled) return { ...base, state: 'cancelled', note: o.cancelReason || o.cancelledStepLabel || '' };
+  if (o.closed || o.currentStep >= o.steps.length) return { ...base, state: 'done', billNo: o.billNo || '' };
+  return { ...base, state: o.onHold ? 'hold' : 'open', note: o.onHold ? (o.holdReason || '') : '', done: o.currentStep, step: sahayakStepInfo(o.steps[o.currentStep]) };
+}
+function sahayakPoStatus(o) {
+  const base = { type: 'purchase', id: o.poNumber, party: o.vendorName || '', page: 'purchase-fms', totalSteps: o.steps.length };
+  if (o.closed || o.currentStep >= o.steps.length) return { ...base, state: 'done' };
+  return { ...base, state: 'open', done: o.currentStep, step: sahayakStepInfo(o.steps[o.currentStep]) };
+}
+function sahayakSfmsStatus(c) {
+  const base = { type: 'sfms', id: c.complainNo, party: c.dealerName || c.filledByName || '', product: c.productName || '', page: 'service-fms', totalSteps: c.steps.length };
+  if (c.closed) return { ...base, state: 'done' };
+  const idx = SFMS_STEPS.findIndex(sd => sd.n === c.currentStep); // currentStep = n of the last step done (0 = none)
+  const next = c.steps[idx + 1];
+  return { ...base, state: 'open', done: idx + 1, step: sahayakStepInfo(next) };
+}
+
+app.get('/api/sahayak/lookup', requireAuth, rateLimit(req => 'sahayak-look:' + req.session.userId, 30, 60000), requireSahayak, async (req, res) => {
+  try {
+    const ref = sahayakParseRef(req.query.q);
+    if (!ref) return res.status(400).json({ error: 'Number samajh nahi aaya. Aise likhein: Ord-0552, PO-0099 ya C-228' });
+    const pageKey = { o2d: 'o2d-fms', purchase: 'purchase-fms', sfms: 'service-fms' }[ref.type];
+    if (!await hasPageGrant(req, pageKey)) return res.json({ found: false, noAccess: true, type: ref.type });
+    let results = [];
+    if (ref.type === 'o2d') {
+      const o = (await getO2dOrders()).find(x => sahayakRefNum(x.orderNo) === ref.num);
+      if (o) results = [sahayakO2dStatus(o)];
+    } else if (ref.type === 'purchase') {
+      const o = (await getPurchasePOs()).find(x => sahayakRefNum(x.poNumber) === ref.num);
+      if (o) results = [sahayakPoStatus(o)];
+    } else {
+      const lines = (await sfmsFetchComplaints()).filter(c => sahayakRefNum(c.groupNo) === ref.num);
+      const wanted = ref.line ? lines.filter(c => Number(String(c.complainNo).split('-')[2]) === ref.line) : lines;
+      results = wanted.slice(0, 10).map(sahayakSfmsStatus);
+    }
+    res.json({ found: results.length > 0, type: ref.type, results });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// "Mere pending kaam": own open checklist / delegation tasks + FMS items whose
+// current step lists this user as a doer. Counts + a few titles, nothing else.
+app.get('/api/sahayak/my-pending', requireAuth, rateLimit(req => 'sahayak-pend:' + req.session.userId, 12, 60000), requireSahayak, async (req, res) => {
+  try {
+    const uid = req.session.userId;
+    const [[dCount]] = await db.query(`SELECT COUNT(*) AS n FROM delegation_tasks WHERE assigned_to=? AND status IN ('pending','revised')`, [uid]);
+    const [dTop] = await db.query(`SELECT COALESCE(title,'') AS title, DATE_FORMAT(due_date,'%Y-%m-%d') AS due_date FROM delegation_tasks
+      WHERE assigned_to=? AND status IN ('pending','revised') ORDER BY due_date ASC LIMIT 5`, [uid]);
+    const [[cCount]] = await db.query(`SELECT COUNT(*) AS n FROM checklist_tasks WHERE assigned_to=? AND status IN ('pending','revised') AND due_date <= CURDATE()`, [uid]);
+    const [cTop] = await db.query(`SELECT COALESCE(title,'') AS title, DATE_FORMAT(due_date,'%Y-%m-%d') AS due_date FROM checklist_tasks
+      WHERE assigned_to=? AND status IN ('pending','revised') AND due_date <= CURDATE() ORDER BY due_date ASC LIMIT 5`, [uid]);
+    const mine = step => !!step && (step.doers || []).some(d => Number(d.id) === Number(uid));
+    const fms = [];
+    const sources = [
+      ['o2d-fms', () => getO2dOrders(), o => !o.closed && !o.onHold && mine(o.steps[o.currentStep]) && sahayakO2dStatus(o)],
+      ['purchase-fms', () => getPurchasePOs(), o => !o.closed && mine(o.steps[o.currentStep]) && sahayakPoStatus(o)],
+      ['service-fms', () => sfmsFetchComplaints(), c => {
+        if (c.closed) return false;
+        const s = sahayakSfmsStatus(c);
+        const step = c.steps[s.done];
+        return mine(step) && s;
+      }],
+    ];
+    for (const [pageKey, load, pick] of sources) {
+      if (!await hasPageGrant(req, pageKey)) continue;
+      try { (await load()).forEach(x => { const r = pick(x); if (r) fms.push(r); }); }
+      catch (e) { console.error('sahayak pending ' + pageKey + ':', e.message); }
+    }
+    res.json({
+      delegation: { count: Number(dCount.n) || 0, top: dTop },
+      checklist: { count: Number(cCount.n) || 0, top: cTop },
+      fms: { count: fms.length, top: fms.slice(0, 15) }
+    });
   } catch (err) { sendServerError(res, err); }
 });
 
