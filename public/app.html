@@ -21909,12 +21909,28 @@ function colOpenStatement(party) {
   if (pm) closeModal('colPartyModal'); // otherwise it sits on top of the statement
   openDealerLedgerModal(p.party || party, p.phone || '');
 }
+// Follow-up date (client video 2026-12-03: "5 tareekh ko call karna hai … us din apne aap dikhai dega"): the latest
+// call's follow-up date, while no call has been saved for it yet (step 'f' + YYYYMMDD) → { b, step, fu, last }.
+const colFuStep = d => 'f' + String(d).replace(/-/g, '');
+const colStepName = s => s === 'call30' ? '30 din' : s === 'call25' ? '25 din' : 'Follow-up';
+function colFollowUpOf(b) {
+  const last = Object.entries(b.acts || {}).filter(([s]) => s !== 'msg15').sort((x, y) => String(x[1].at).localeCompare(String(y[1].at))).pop();
+  if (!last || !last[1].followUp || b.acts[colFuStep(last[1].followUp)]) return null;
+  return { b, step: colFuStep(last[1].followUp), fu: last[1].followUp, last: last[1] };
+}
+function colFollowUps() {
+  return colData.bills.filter(b => b.amount > 0).map(colFollowUpOf).filter(Boolean).sort((x, y) => x.fu.localeCompare(y.fu) || y.b.amount - x.b.amount);
+}
 function colCallsDue() {
-  const S = colData.steps, out = [];
-  colData.bills.forEach(b => ['call25', 'call30'].forEach(step => {
-    if (b.days >= S[step].from && b.days <= S[step].to && !b.acts[step]) out.push({ b, step });
-  }));
-  return out.sort((x, y) => y.b.days - x.b.days);
+  const S = colData.steps, out = [], today = stockTodayYmd();
+  colData.bills.forEach(b => {
+    const f = colFollowUpOf(b);
+    if (f) { if (f.fu <= today) out.push(f); return; } // a follow-up date is set → call on that day, not the 25/30 din call
+    ['call25', 'call30'].forEach(step => {
+      if (b.days >= S[step].from && b.days <= S[step].to && !b.acts[step]) out.push({ b, step });
+    });
+  });
+  return out.sort((x, y) => (x.fu ? 0 : 1) - (y.fu ? 0 : 1) || y.b.days - x.b.days);
 }
 function renderCollection() {
   const tab = (k, l) => `<button class="btn btn-sm ${colTab === k ? 'btn-primary' : 'btn-outline'}" onclick="colSetTab('${jsArg(k)}')">${l}</button>`;
@@ -21930,11 +21946,12 @@ function renderCollection() {
   const calls = colCallsDue();
   const msgs = colData.bills.filter(b => b.days >= S.msg15.from && b.days <= S.msg15.to);
   const done = [];
-  colData.bills.forEach(b => ['call25', 'call30'].forEach(step => { if (b.acts[step]) done.push({ b, step, a: b.acts[step] }); }));
+  colData.bills.forEach(b => Object.keys(b.acts || {}).forEach(step => { if (step !== 'msg15') done.push({ b, step, a: b.acts[step] }); }));
   done.sort((x, y) => String(y.a.at).localeCompare(String(x.a.at)));
+  const fups = colFollowUps();
   const parties = colParties();
   const paidRows = colPaidRows();
-  document.getElementById('colTabs').innerHTML = colFilterBar() + tab('calls', `📞 Call karne hain (${calls.length})`) + tab('msgs', `💬 15 din WhatsApp (${msgs.length})`) + tab('done', `✅ Call ho gaye (${done.length})`) + tab('parties', `👥 Parties (${parties.length})`) + tab('paid', `💰 Paid / Jama (${paidRows.length})`) + ddTab;
+  document.getElementById('colTabs').innerHTML = colFilterBar() + tab('calls', `📞 Call karne hain (${calls.length})`) + tab('fu', `📅 Follow-up (${fups.length})`) + tab('msgs', `💬 15 din WhatsApp (${msgs.length})`) + tab('done', `✅ Call ho gaye (${done.length})`) + tab('parties', `👥 Parties (${parties.length})`) + tab('paid', `💰 Paid / Jama (${paidRows.length})`) + ddTab;
   if (colTab === 'dues') return renderDeliveryDues();
   const synced = colData.lastSynced ? new Date(colData.lastSynced) : null;
   const stale = synced ? Math.floor((Date.now() - synced.getTime()) / 86400000) : null;
@@ -21992,11 +22009,21 @@ function renderCollection() {
           + (open ? g.bills.map(b => `<tr style="background:var(--surface-alt,#f8fafc)"><td style="padding-left:34px;color:var(--gray-600)">↳ Bill <b>${esc(b.billRef)}</b></td><td style="text-align:center">${colTermChip([b])}</td>
             <td style="text-align:right;font-weight:700">${amt(b)}</td><td>${billAge(b)}</td><td>${colDueCell([b])}</td><td></td><td></td><td></td></tr>`).join('') : ''); }).join('')}
       </tbody></table></div>` : '<div class="empty">Koi bill nahi</div>');
+  } else if (colTab === 'fu') {
+    // Every bill with a follow-up date still to call, date-wise; today's / past ones on top in red.
+    const today = stockTodayYmd();
+    wrap.innerHTML = note + `<div style="font-size:12px;color:var(--gray-600);margin-bottom:8px">Call par jo <b>Follow-up date</b> daali — us din ye bill <b>📞 Call karne hain</b> me apne aap aa jaata hai.</div>` + (fups.length ? `<div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Follow-up date</th><th>Party</th><th>Bill</th><th style="text-align:right">Amount</th><th>Pichhli call</th><th>Phone</th><th></th></tr></thead><tbody>
+      ${fups.map(f => `<tr${f.fu <= today ? ' style="background:var(--color-danger-bg)"' : ''}><td style="white-space:nowrap;font-weight:800;color:${f.fu < today ? 'var(--color-danger)' : f.fu === today ? 'var(--color-warning-text)' : 'var(--gray-800)'}">${esc(fmtDateDMY(f.fu))}${f.fu === today ? ' · aaj' : f.fu < today ? ' · late' : ''}</td>
+        <td>${partyCell(f.b)}</td><td style="white-space:nowrap">${esc(f.b.billRef)}</td><td style="text-align:right;font-weight:800">${amt(f.b)}</td>
+        <td><b>${esc(f.last.outcome)}</b>${f.last.remark ? `<div style="font-size:11.5px;color:var(--gray-600)">${esc(f.last.remark)}</div>` : ''}<div style="font-size:11px;color:var(--gray-500)">${esc(fmtDateDMY(f.last.at, true))} · ${esc(f.last.by)}</div></td>
+        <td>${tel(f.b)}</td><td style="white-space:nowrap">${f.fu <= today ? `<button class="btn btn-sm btn-green row-act" onclick="openColCall('${o2dJsEsc(f.b.key)}','${jsArg(f.step)}')">✓ Call ho gaya</button> ` : ''}<button class="btn btn-sm btn-outline" onclick="event.stopPropagation();colPay('${o2dJsEsc(f.b.party)}')" title="Payment aaya — Collection FMS me daalo">💰 Payment</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">Koi follow-up date nahi daali</div>');
   } else if (colTab === 'calls') {
+    const fuOf = Object.fromEntries(calls.filter(c => c.fu).map(c => [c.b.key, c]));
     wrap.innerHTML = note + (calls.length ? `<div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Party</th><th>Bill</th><th style="text-align:right">Amount</th><th>Bill date (din)</th><th style="text-align:right">Party total</th><th>Kaunsa call</th><th>Phone</th><th></th></tr></thead><tbody>
       ${calls.map(({ b, step }) => `<tr><td>${partyCell(b)}</td>
         <td style="white-space:nowrap">${esc(b.billRef)}</td><td style="text-align:right;font-weight:800">${amt(b)}</td>
-        <td>${billAge(b)}</td><td style="text-align:right">${inr(colPartyOf(b.party).outstanding)}</td><td><span class="status-badge" style="background:${step === 'call30' ? 'var(--color-danger-bg)' : 'var(--color-warning-bg)'};color:${step === 'call30' ? 'var(--color-danger-text)' : 'var(--color-warning-text)'}">${step === 'call30' ? '30 din call' : '25 din call'}</span></td>
+        <td>${billAge(b)}</td><td style="text-align:right">${inr(colPartyOf(b.party).outstanding)}</td><td>${fuOf[b.key] ? `<span class="status-badge" style="background:var(--color-primary-light);color:var(--color-primary)">📅 Follow-up ${esc(fmtDateDMY(fuOf[b.key].fu))}</span>${fuOf[b.key].last.remark || fuOf[b.key].last.outcome ? `<div style="font-size:11px;color:var(--gray-500)">${esc(fuOf[b.key].last.outcome)}${fuOf[b.key].last.remark ? ' — ' + esc(fuOf[b.key].last.remark) : ''}</div>` : ''}` : `<span class="status-badge" style="background:${step === 'call30' ? 'var(--color-danger-bg)' : 'var(--color-warning-bg)'};color:${step === 'call30' ? 'var(--color-danger-text)' : 'var(--color-warning-text)'}">${step === 'call30' ? '30 din call' : '25 din call'}</span>`}</td>
         <td>${tel(b)}</td><td style="white-space:nowrap"><button class="btn btn-sm btn-green row-act" onclick="openColCall('${o2dJsEsc(b.key)}','${jsArg(step)}')">✓ Call ho gaya</button> <button class="btn btn-sm btn-outline" onclick="event.stopPropagation();colPay('${o2dJsEsc(b.party)}')" title="Payment aaya — Collection FMS me daalo">💰 Payment</button> </td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">Aaj koi call due nahi 🎉</div>');
   } else if (colTab === 'paid') {
@@ -22012,9 +22039,9 @@ function renderCollection() {
       ${msgs.map(b => `<tr><td>${partyCell(b)}</td><td>${esc(b.billRef)}</td><td style="text-align:right;font-weight:800">${amt(b)}</td>
         <td>${billAge(b)}</td><td>${tel(b)}</td><td>${st(b)}${b.acts.msg15 ? ` <button class="btn btn-outline btn-sm" style="margin-left:4px" title="Dealer ko kya message gaya" onclick="colShowMsg('${o2dJsEsc(b.key)}')">👁 Message</button>` : ''}</td><td style="white-space:nowrap">${colMsgDate(b)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Abhi koi bill 15 din ka nahi hua</div>');
   } else {
-    wrap.innerHTML = note + (done.length ? `<div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Party</th><th>Bill</th><th style="text-align:right">Amount</th><th>Call</th><th>Result</th><th>Kab / kisne</th></tr></thead><tbody>
-      ${done.map(({ b, step, a }) => `<tr><td>${partyCell(b)}</td><td>${esc(b.billRef)}</td><td style="text-align:right">${inr(b.amount)}</td><td>${step === 'call30' ? '30 din' : '25 din'}</td>
-        <td><b>${esc(a.outcome)}</b>${a.remark ? `<div style="font-size:11.5px;color:var(--gray-600)">${esc(a.remark)}</div>` : ''}</td><td style="white-space:nowrap">${esc(fmtDateDMY(a.at, true))}<div style="font-size:11px;color:var(--gray-500)">${esc(a.by)}</div></td></tr>`).join('')}</tbody></table></div>`
+    wrap.innerHTML = note + (done.length ? `<div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Party</th><th>Bill</th><th style="text-align:right">Amount</th><th>Call</th><th>Result</th><th>Follow-up date</th><th>Kab / kisne</th></tr></thead><tbody>
+      ${done.map(({ b, step, a }) => `<tr><td>${partyCell(b)}</td><td>${esc(b.billRef)}</td><td style="text-align:right">${inr(b.amount)}</td><td style="white-space:nowrap">${colStepName(step)}</td>
+        <td><b>${esc(a.outcome)}</b>${a.remark ? `<div style="font-size:11.5px;color:var(--gray-600)">${esc(a.remark)}</div>` : ''}</td><td style="white-space:nowrap">${a.followUp ? `📅 <b>${esc(fmtDateDMY(a.followUp))}</b>${b.acts[colFuStep(a.followUp)] ? ' <span style="font-size:11px;color:var(--color-success-text)">✓ call hua</span>' : ''}` : '—'}</td><td style="white-space:nowrap">${esc(fmtDateDMY(a.at, true))}<div style="font-size:11px;color:var(--gray-500)">${esc(a.by)}</div></td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">Abhi koi call record nahi</div>');
   }
 }
@@ -22160,21 +22187,33 @@ async function colReloadKeepParty(party) {
 const COL_OUTCOMES = ['Payment ka promise kiya', 'Payment bhej diya (Tally me aana baaki)', 'Phone nahi uthaya', 'Baad me call karna hai', 'Dispute / issue hai'];
 function openColCall(key, step) {
   const b = colData.bills.find(x => x.key === key);
-  vrlModal('colCallModal', `${scotModalHead('colCallModal', step === 'call30' ? '📞 30 din call' : '📞 25 din call')}
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  vrlModal('colCallModal', `${scotModalHead('colCallModal', step === 'call30' ? '📞 30 din call' : step === 'call25' ? '📞 25 din call' : '📞 Follow-up call')}
     <div style="font-weight:700">${esc(b.party)}</div><div style="font-size:12.5px;color:var(--gray-600);margin-bottom:10px">Bill ${esc(b.billRef)} · ${esc(fmtDateDMY(b.billDate))} · ${inr(b.amount)} · ${b.days} din</div>
-    <label style="font-size:12px;font-weight:600">Kya hua? *</label><select id="colOutcome" style="${VRL_IN};margin-bottom:8px">${COL_OUTCOMES.map(o => `<option>${esc(o)}</option>`).join('')}</select>
-    <label style="font-size:12px;font-weight:600">Remark</label><input id="colRemark" placeholder="e.g. 20 tareekh tak payment karega" style="${VRL_IN};margin-bottom:10px"/>
+    <label style="font-size:12px;font-weight:600">Kya hua? *</label><select id="colOutcome" onchange="colOutcomeChanged()" style="${VRL_IN};margin-bottom:8px">${COL_OUTCOMES.map(o => `<option>${esc(o)}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:600">📅 Follow-up date — is din dobara call karna hai <span id="colFuStar">*</span></label><input id="colFollowUp" type="date" min="${owsYmd(tomorrow)}" style="${VRL_IN};margin-bottom:8px"/>
+    <label style="font-size:12px;font-weight:600">Remark</label><input id="colRemark" placeholder="e.g. party ne kaha cheque dega" style="${VRL_IN};margin-bottom:10px"/>
     <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveColCall('${o2dJsEsc(key)}','${jsArg(step)}',this)">✓ Save</button>`, 460);
+}
+// Follow-up date is a must when the party promised payment or asked to call later; optional otherwise.
+const COL_FU_NEEDED = ['Payment ka promise kiya', 'Baad me call karna hai'];
+function colOutcomeChanged() {
+  const star = document.getElementById('colFuStar');
+  if (star) star.style.display = COL_FU_NEEDED.includes(document.getElementById('colOutcome').value) ? '' : 'none';
 }
 async function saveColCall(key, step, btn) {
   const b = colData.bills.find(x => x.key === key);
+  const outcome = document.getElementById('colOutcome').value, remark = document.getElementById('colRemark').value.trim();
+  const followUp = document.getElementById('colFollowUp').value;
+  if (!followUp && COL_FU_NEEDED.includes(outcome)) { showToast('📅 Follow-up date daalein — kis din dobara call karna hai', 'error'); return; }
+  if (followUp && followUp <= stockTodayYmd()) { showToast('Follow-up date aaj ke baad ki honi chahiye', 'error'); return; }
   const restore = btnLoading(btn, 'Saving…');
-  const r = await api('/api/collection-followup/call', 'POST', { billKey: key, step, party: b.party, billRef: b.billRef, outcome: document.getElementById('colOutcome').value, remark: document.getElementById('colRemark').value.trim() });
+  const r = await api('/api/collection-followup/call', 'POST', { billKey: key, step, party: b.party, billRef: b.billRef, outcome, remark, followUp });
   restore();
   if (r.error) { showToast(r.error, 'error'); return; }
   closeModal('colCallModal');
-  b.acts[step] = { outcome: document.getElementById('colOutcome').value, remark: document.getElementById('colRemark').value.trim(), at: o2dReportsFmtDate(new Date()) + ' ' + new Date().toTimeString().slice(0, 8), by: ME.name };
-  showToast('✅ Call record ho gaya');
+  b.acts[step] = { outcome, remark, followUp, at: o2dReportsFmtDate(new Date()) + ' ' + new Date().toTimeString().slice(0, 8), by: ME.name };
+  showToast(followUp ? `✅ Call record ho gaya — ${fmtDateDMY(followUp)} ko 📞 Call karne hain me aayega` : '✅ Call record ho gaya');
   renderCollection();
 }
 async function colSendNow(btn) {

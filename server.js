@@ -20592,6 +20592,9 @@ async function collectTable() {
     id INT AUTO_INCREMENT PRIMARY KEY, bill_key VARCHAR(191) NOT NULL, step VARCHAR(10) NOT NULL, party VARCHAR(255), bill_ref VARCHAR(100),
     outcome VARCHAR(60), remark VARCHAR(500), campaign_id INT, done_by INT, done_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_collect (bill_key, step)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  // Follow-up date picked on a call (client video 2026-12-03: "5 tareekh ko call karna hai" — the bill comes back
+  // in 📞 Call karne hain on that day). A follow-up call is saved as step 'f' + YYYYMMDD of that date.
+  await db.query('ALTER TABLE collect_actions ADD COLUMN followup_date DATE NULL').catch(e => { if (e.code !== 'ER_DUP_FIELDNAME') throw e; });
   _collectOk = true;
 }
 const collectKey = b => `${String(b.party).trim().toLowerCase()}|${String(b.billRef).trim()}`.slice(0, 191);
@@ -20839,12 +20842,12 @@ app.get('/api/collection-followup', requireAuth, async (req, res) => {
     if (!(await collectAccess(req, res))) return;
     await collectTable();
     const { bills, lastSynced, parties, appPays } = await collectBills();
-    const [acts] = await db.query(`SELECT a.*, DATE_FORMAT(a.done_at,'%Y-%m-%d %H:%i:%s') AS done_at, u.name AS by_name,
+    const [acts] = await db.query(`SELECT a.*, DATE_FORMAT(a.done_at,'%Y-%m-%d %H:%i:%s') AS done_at, DATE_FORMAT(a.followup_date,'%Y-%m-%d') AS fu_date, u.name AS by_name,
         (SELECT r.status FROM wa_campaign_recipients r WHERE r.campaign_id=a.campaign_id AND LOWER(r.name)=LOWER(a.party) LIMIT 1) AS wa_status,
         (SELECT DATE_FORMAT(r.sent_at,'%Y-%m-%d %H:%i:%s') FROM wa_campaign_recipients r WHERE r.campaign_id=a.campaign_id AND LOWER(r.name)=LOWER(a.party) LIMIT 1) AS wa_sent_at
       FROM collect_actions a LEFT JOIN users u ON u.id=a.done_by`).catch(e => { if (e.code === 'ER_NO_SUCH_TABLE') return [[]]; throw e; });
     const actOf = {};
-    acts.forEach(a => { (actOf[a.bill_key] = actOf[a.bill_key] || {})[a.step] = { outcome: a.outcome || '', remark: a.remark || '', at: a.done_at, by: a.by_name || '', waStatus: a.wa_status || '', waSentAt: a.wa_sent_at || '' }; });
+    acts.forEach(a => { (actOf[a.bill_key] = actOf[a.bill_key] || {})[a.step] = { outcome: a.outcome || '', remark: a.remark || '', followUp: a.fu_date || '', at: a.done_at, by: a.by_name || '', waStatus: a.wa_status || '', waSentAt: a.wa_sent_at || '' }; });
     // Every unpaid bill (the party view and the total need the young ones too);
     // the tabs pick their own day ranges.
     const open = bills.filter(b => b.amount > 0);
@@ -20914,14 +20917,21 @@ app.post('/api/collection-followup/call', requireAuth, async (req, res) => {
     if (!(await collectAccess(req, res))) return;
     await collectTable();
     const b = req.body || {};
-    if (!['call25', 'call30'].includes(b.step)) return res.status(400).json({ error: 'Invalid step' });
+    // call25 / call30, or a follow-up call: 'f' + YYYYMMDD of the follow-up date it answers.
+    if (!['call25', 'call30'].includes(b.step) && !/^f20\d{6}$/.test(String(b.step || ''))) return res.status(400).json({ error: 'Invalid step' });
     const outcome = String(b.outcome || '').trim().slice(0, 60);
     if (!outcome) return res.status(400).json({ error: 'Call ka result chunein' });
     const key = String(b.billKey || '').slice(0, 191);
     if (!key) return res.status(400).json({ error: 'Bill missing' });
-    await db.query(`INSERT INTO collect_actions (bill_key, step, party, bill_ref, outcome, remark, done_by) VALUES (?,?,?,?,?,?,?)
-      ON DUPLICATE KEY UPDATE outcome=VALUES(outcome), remark=VALUES(remark), done_by=VALUES(done_by), done_at=NOW()`,
-      [key, b.step, String(b.party || '').slice(0, 255), String(b.billRef || '').slice(0, 100), outcome, String(b.remark || '').trim().slice(0, 500) || null, req.session.userId]);
+    const fu = String(b.followUp || '').trim();
+    if (fu && !/^20\d{2}-\d{2}-\d{2}$/.test(fu)) return res.status(400).json({ error: 'Follow-up date galat hai' });
+    if (fu) {
+      const [[ok]] = await db.query('SELECT ? > CURDATE() AS future', [fu]);
+      if (!ok.future) return res.status(400).json({ error: 'Follow-up date aaj ke baad ki honi chahiye' });
+    }
+    await db.query(`INSERT INTO collect_actions (bill_key, step, party, bill_ref, outcome, remark, followup_date, done_by) VALUES (?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE outcome=VALUES(outcome), remark=VALUES(remark), followup_date=VALUES(followup_date), done_by=VALUES(done_by), done_at=NOW()`,
+      [key, b.step, String(b.party || '').slice(0, 255), String(b.billRef || '').slice(0, 100), outcome, String(b.remark || '').trim().slice(0, 500) || null, fu || null, req.session.userId]);
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
 });
