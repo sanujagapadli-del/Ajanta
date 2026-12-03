@@ -21440,7 +21440,8 @@ app.get('/api/sahayak/lookup', requireAuth, rateLimit(req => 'sahayak-look:' + r
       const wanted = ref.line ? lines.filter(c => Number(String(c.complainNo).split('-')[2]) === ref.line) : lines;
       results = wanted.slice(0, 10).map(sahayakSfmsStatus);
     }
-    res.json({ found: results.length > 0, type: ref.type, results });
+    const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS asOf");
+    res.json({ found: results.length > 0, type: ref.type, results, asOf: now.asOf });
   } catch (err) { sendServerError(res, err); }
 });
 
@@ -21454,11 +21455,42 @@ function sahayakStepCounts(items, stepOf) {
 app.get('/api/sahayak/summary', requireAuth, rateLimit(req => 'sahayak-sum:' + req.session.userId, 20, 60000), requireSahayak, async (req, res) => {
   try {
     const want = ['o2d', 'sfms', 'purchase'].includes(req.query.type) ? [req.query.type] : ['o2d', 'sfms', 'purchase'];
+    // ?period=today|yesterday|week|month → items CREATED in that time and where they stand now
+    // (client 2026-12-03: "aaj kitne order aaye"). Dates from MySQL (IST), not the UTC server clock.
+    const period = ['today', 'yesterday', 'week', 'month'].includes(req.query.period) ? req.query.period : '';
+    let range = null;
+    if (period) {
+      const [[d]] = await db.query(`SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today, DATE_FORMAT(CURDATE() - INTERVAL 1 DAY,'%Y-%m-%d') AS yday,
+        DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY,'%Y-%m-%d') AS wk, DATE_FORMAT(CURDATE(),'%Y-%m-01') AS mon`);
+      range = { today: [d.today, d.today], yesterday: [d.yday, d.yday], week: [d.wk, d.today], month: [d.mon, d.today] }[period];
+    }
+    const inRange = ts => { const day = String(ts || '').slice(0, 10); return day >= range[0] && day <= range[1]; };
     const out = [];
     for (const type of want) {
       const pageKey = { o2d: 'o2d-fms', purchase: 'purchase-fms', sfms: 'service-fms' }[type];
       if (!await hasPageGrant(req, pageKey)) { out.push({ type, page: pageKey, noAccess: true }); continue; }
       try {
+        if (range) {
+          const base = { type, page: pageKey, period, from: range[0], to: range[1] };
+          if (type === 'o2d') {
+            const made = (await getO2dOrders()).filter(o => inRange(o.timestamp));
+            const cancelled = made.filter(o => o.cancelled).length;
+            const done = made.filter(o => !o.cancelled && (o.closed || o.currentStep >= o.steps.length)).length;
+            const hold = made.filter(o => !o.closed && o.onHold).length;
+            out.push({ ...base, created: made.length, done, cancelled, hold, running: made.length - done - cancelled - hold });
+          } else if (type === 'purchase') {
+            const made = (await getPurchasePOs()).filter(o => inRange(o.timestamp));
+            const done = made.filter(o => o.closed).length;
+            out.push({ ...base, created: made.length, done, cancelled: 0, hold: 0, running: made.length - done });
+          } else {
+            const groups = new Map(); // complaint no → its product lines
+            (await sfmsFetchComplaints()).forEach(c => { if (!groups.has(c.groupNo)) groups.set(c.groupNo, []); groups.get(c.groupNo).push(c); });
+            const made = Array.from(groups.values()).filter(ls => inRange(ls.map(l => l.timestamp).sort()[0]));
+            const done = made.filter(ls => ls.every(l => l.closed)).length;
+            out.push({ ...base, created: made.length, done, cancelled: 0, hold: 0, running: made.length - done });
+          }
+          continue;
+        }
         if (type === 'o2d') {
           const open = (await getO2dOrders()).filter(o => !o.closed && o.currentStep < o.steps.length);
           const going = open.filter(o => !o.onHold);
@@ -21474,7 +21506,153 @@ app.get('/api/sahayak/summary', requireAuth, rateLimit(req => 'sahayak-sum:' + r
         }
       } catch (e) { console.error('sahayak summary ' + type + ':', e.message); out.push({ type, page: pageKey, failed: true }); }
     }
-    res.json({ results: out });
+    const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS asOf");
+    res.json({ results: out, asOf: now.asOf });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// ── Live figures (client 2026-12-03) ── one read-only route, role checked here per figure.
+// Dates come from MySQL's clock (IST); every answer carries asOf = when it was read.
+async function sahayakPeriod(period) {
+  const [[d]] = await db.query(`SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today, DATE_FORMAT(CURDATE() - INTERVAL 1 DAY,'%Y-%m-%d') AS yday,
+    DATE_FORMAT(CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY,'%Y-%m-%d') AS wk, DATE_FORMAT(CURDATE(),'%Y-%m-01') AS mon,
+    DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS asOf`);
+  const p = ['today', 'yesterday', 'week', 'month'].includes(period) ? period : 'today';
+  const [from, to] = { today: [d.today, d.today], yesterday: [d.yday, d.yday], week: [d.wk, d.today], month: [d.mon, d.today] }[p];
+  return { period: p, from, to, today: d.today, asOf: d.asOf };
+}
+// SCOT calling plan for one day — server copy of scotBuildSchedule() in app.html (tier → default
+// frequency → rank; dealer i starts on day 1 + (i % freq), every freq days, Sundays skipped; a start
+// date wins; new converts start the day they were added; "agla follow-up" dates join that day).
+function sahayakScotDue(dealers, lastNext, day) {
+  const [y, m, dd] = day.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const TIER = { 'A - Star': 0, 'B - Regular': 1, 'C - Occasional': 2 };
+  const old = dealers.filter(d => !d.is_new).sort((a, b) => (TIER[a.tier] ?? 2) - (TIER[b.tier] ?? 2) || (a.freq_default - b.freq_default) || ((a.rank_no || 1e9) - (b.rank_no || 1e9)));
+  const sorted = [...old, ...dealers.filter(d => d.is_new)];
+  const due = new Set();
+  const dow = (yy, mm, d1) => new Date(Date.UTC(yy, mm - 1, d1)).getUTCDay();
+  sorted.forEach((d, i) => {
+    const freq = d.freq || 30;
+    if (d.freq_start_s) {
+      const [fy, fm, fd] = d.freq_start_s.split('-').map(Number);
+      const first = Date.UTC(fy, fm - 1, fd), target = Date.UTC(y, m - 1, dd);
+      for (let k = Math.max(0, Math.floor((target - first) / 86400000 / freq) - 1); k < 1e4; k++) {
+        const t = new Date(first + k * freq * 86400000);
+        if (t.getUTCDay() === 0) t.setUTCDate(t.getUTCDate() + 1);
+        if (t.getTime() > target) break;
+        if (t.getTime() === target) { due.add(d.id); break; }
+      }
+      return;
+    }
+    let start = 1 + (i % freq);
+    if (d.is_new) {
+      start = 1;
+      if (d.added_date) {
+        const [ay, am, ad] = String(d.added_date).split('-').map(Number);
+        if (ay > y || (ay === y && am > m)) return;
+        if (ay === y && am === m) start = ad;
+      }
+    }
+    for (let x = start; x <= days; x += freq) {
+      while (x <= days && dow(y, m, x) === 0) x++; // Sunday → next day, the sequence continues from there
+      if (x === dd) { due.add(d.id); break; }
+      if (x > dd) break;
+    }
+  });
+  Object.entries(lastNext).forEach(([id, next]) => { if (next === day && dealers.some(d => d.id === Number(id))) due.add(Number(id)); });
+  return due;
+}
+app.get('/api/sahayak/stats', requireAuth, rateLimit(req => 'sahayak-stats:' + req.session.userId, 30, 60000), requireSahayak, async (req, res) => {
+  try {
+    const fn = String(req.query.fn || '');
+    const P = await sahayakPeriod(req.query.period);
+    const base = { fn, period: P.period, from: P.from, to: P.to, asOf: P.asOf };
+    const role = req.session.role;
+    const md = role === 'admin' || await hasPageGrant(req, 'md-summary');
+    const deny = page => res.json({ ...base, noAccess: true, page });
+    const inRange = ts => { const day = String(ts || '').slice(0, 10); return day >= P.from && day <= P.to; };
+
+    if (fn === 'orders') { // aaj_ke_orders: orders entered in the period, count + value (rate x qty, as MD Summary)
+      if (!await hasPageGrant(req, 'o2d-fms')) return deny('o2d-fms');
+      const made = (await getO2dOrders()).filter(o => inRange(o.timestamp));
+      const value = o => (o.products || []).filter(p => !p.cancelled).reduce((a, p) => a + (Number(p.rate) || 0) * (Number(p.qty) || 0), 0);
+      const cancelled = made.filter(o => o.cancelled).length;
+      const done = made.filter(o => !o.cancelled && (o.closed || o.currentStep >= o.steps.length)).length;
+      const hold = made.filter(o => !o.closed && o.onHold).length;
+      return res.json({ ...base, page: 'o2d-fms', count: made.length, value: Math.round(made.reduce((a, o) => a + value(o), 0)),
+        running: made.length - done - cancelled - hold, hold, done, cancelled });
+    }
+    if (fn === 'sales') { // aaj_ki_sale: bills made in the period (Make Bill date), count + bill amount (as MD Summary)
+      if (!md) return deny('md-summary');
+      const billStep = O2D_STEPS.findIndex(x => /make bill/i.test(x.label));
+      const billed = (await getO2dOrders()).filter(o => billStep >= 0 && o.steps[billStep] && inRange(o.steps[billStep].actual));
+      return res.json({ ...base, page: 'md-summary', count: billed.length, value: Math.round(billed.reduce((a, o) => a + (Number(o.amount) || 0), 0)) });
+    }
+    if (fn === 'scot') { // scot_calls: due on the day vs done, per caller
+      if (role !== 'pc' && !(await hasPageGrant(req, 'scot'))) return deny('scot');
+      await scotTables();
+      const [byWho] = await db.query(`SELECT COALESCE(u.name, '—') AS name, COUNT(*) AS n FROM scot_calls c LEFT JOIN users u ON u.id = c.called_by
+        WHERE c.call_date BETWEEN ? AND ? GROUP BY c.called_by, u.name ORDER BY n DESC`, [P.from, P.to]);
+      const [[ord]] = await db.query('SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amt FROM scot_orders WHERE order_date BETWEEN ? AND ?', [P.from, P.to]);
+      const out = { ...base, page: 'scot', done: byWho.reduce((a, r) => a + Number(r.n), 0), byWho: byWho.map(r => ({ name: r.name, n: Number(r.n) })),
+        orders: Number(ord.n) || 0, orderAmount: Math.round(Number(ord.amt) || 0) };
+      if (P.from === P.to) { // planned list only makes sense for one day
+        const [dealers] = await db.query("SELECT id, tier, freq, freq_default, rank_no, is_new, DATE_FORMAT(added_date,'%Y-%m-%d') AS added_date, DATE_FORMAT(freq_start,'%Y-%m-%d') AS freq_start_s FROM scot_dealers WHERE active = 1 ORDER BY id");
+        const [nexts] = await db.query(`SELECT c.dealer_id, DATE_FORMAT(c.next_date,'%Y-%m-%d') AS next_date FROM scot_calls c
+          JOIN (SELECT dealer_id, MAX(call_date) AS m FROM scot_calls GROUP BY dealer_id) x ON x.dealer_id = c.dealer_id AND x.m = c.call_date WHERE c.next_date IS NOT NULL`);
+        const due = sahayakScotDue(dealers, Object.fromEntries(nexts.map(r => [r.dealer_id, r.next_date])), P.from);
+        const [doneRows] = await db.query('SELECT dealer_id FROM scot_calls WHERE call_date = ?', [P.from]);
+        const doneIds = new Set(doneRows.map(r => r.dealer_id));
+        out.planned = due.size;
+        out.plannedDone = Array.from(due).filter(id => doneIds.has(id)).length;
+      }
+      return res.json(out);
+    }
+    if (fn === 'attendance') { // attendance_aaj: present / absent / leave with names (MD Summary rules: week off, holidays, approved leave)
+      if (!['admin', 'pc'].includes(role) && !md) return deny('md-summary');
+      const end = P.to > P.today ? P.today : P.to;
+      const [users] = await db.query("SELECT id, name, week_off, role FROM users WHERE is_active=1 AND (role IS NULL OR role NOT IN ('vendor','admin')) ORDER BY name");
+      const [att] = await db.query("SELECT user_id, DATE_FORMAT(date,'%Y-%m-%d') AS d, time_in, time_out FROM attendance WHERE date BETWEEN ? AND ?", [P.from, end]);
+      const [leaves] = await db.query("SELECT user_id, DATE_FORMAT(start_date,'%Y-%m-%d') AS s, DATE_FORMAT(end_date,'%Y-%m-%d') AS e FROM leave_requests WHERE status='approved' AND start_date <= ? AND end_date >= ?", [end, P.from]);
+      const [hol] = await db.query("SELECT DATE_FORMAT(date,'%Y-%m-%d') AS d FROM holidays WHERE date BETWEEN ? AND ?", [P.from, end]);
+      const holidays = new Set(hol.map(h => h.d));
+      const days = [];
+      for (let d = new Date(P.from + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= end; d.setUTCDate(d.getUTCDate() + 1)) days.push(d.toISOString().slice(0, 10));
+      const attBy = {};
+      att.forEach(a => { (attBy[a.user_id] = attBy[a.user_id] || {})[a.d] = a; });
+      const present = [], absent = [], onLeave = [], off = [];
+      let presentDays = 0, absentDays = 0, leaveDays = 0;
+      users.forEach(u => {
+        const offs = String(u.week_off == null || u.week_off === '' ? '0' : u.week_off).split(',').map(x => Number(x.trim())).filter(n => n >= 0 && n <= 6);
+        const mine = attBy[u.id] || {};
+        let p = 0, a = 0, l = 0, w = 0;
+        days.forEach(d => {
+          const rec = mine[d];
+          if (rec && rec.time_in) { p++; return; }
+          if (offs.includes(new Date(d + 'T00:00:00Z').getUTCDay()) || holidays.has(d)) return;
+          w++;
+          if (leaves.some(x => Number(x.user_id) === Number(u.id) && d >= x.s && d <= x.e)) l++; else a++;
+        });
+        presentDays += p; absentDays += a; leaveDays += l;
+        if (p) present.push(u.name); else if (l) onLeave.push(u.name); else if (a) absent.push(u.name); else off.push(u.name);
+      });
+      return res.json({ ...base, page: 'md-summary', oneDay: days.length === 1, present, absent, onLeave, off, presentDays, absentDays, leaveDays, staff: users.length });
+    }
+    if (fn === 'leads' || fn === 'cheques') {
+      if (!md) return deny('md-summary');
+      const dt = [P.from + ' 00:00:00', P.to];
+      if (fn === 'leads') {
+        const [rows] = await db.query("SELECT lead_type, COUNT(*) AS n FROM leads WHERE created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY lead_type", dt).catch(() => [[]]);
+        const n = t => Number((rows.find(r => r.lead_type === t) || {}).n) || 0;
+        return res.json({ ...base, page: 'lead-fms', incoming: n('Incoming'), outgoing: n('Outgoing') });
+      }
+      const [[c]] = await db.query(`SELECT SUM(created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)) AS received, SUM(IF(created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY), amount, 0)) AS amount,
+          SUM(clearance='Bounce' AND clearance_at >= ? AND clearance_at < DATE_ADD(?, INTERVAL 1 DAY)) AS bounced,
+          SUM(clearance='Pass' AND clearance_at >= ? AND clearance_at < DATE_ADD(?, INTERVAL 1 DAY)) AS cleared FROM cheques WHERE cancelled_at IS NULL`, [...dt, ...dt, ...dt, ...dt]);
+      return res.json({ ...base, page: 'cheque-fms', received: Number(c.received) || 0, amount: Math.round(Number(c.amount) || 0), cleared: Number(c.cleared) || 0, bounced: Number(c.bounced) || 0 });
+    }
+    res.status(400).json({ error: 'Unknown figure' });
   } catch (err) { sendServerError(res, err); }
 });
 
@@ -21506,7 +21684,9 @@ app.get('/api/sahayak/my-pending', requireAuth, rateLimit(req => 'sahayak-pend:'
       try { (await load()).forEach(x => { const r = pick(x); if (r) fms.push(r); }); }
       catch (e) { console.error('sahayak pending ' + pageKey + ':', e.message); }
     }
+    const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS asOf");
     res.json({
+      asOf: now.asOf,
       delegation: { count: Number(dCount.n) || 0, top: dTop },
       checklist: { count: Number(cCount.n) || 0, top: cTop },
       fms: { count: fms.length, top: fms.slice(0, 15) }

@@ -304,13 +304,14 @@
       if (r.step && r.step.planned && r.state !== 'done') items.push('Planned: ' + r.step.planned);
       parts.push({ t: 'list', items });
     });
+    parts.push(asOfPart(res.asOf));
     const page = res.results[0].page;
     if (page && page !== currentPage()) parts.push({ t: 'buttons', items: [{ label: pageTitle(page) + ' kholo', act: { k: 'nav', page } }] });
     return parts;
   }
   function pendingParts(p, lang) {
     const total = p.delegation.count + p.checklist.count + p.fms.count;
-    if (!total) return [{ t: 'text', text: T('nothingPending', lang) }];
+    if (!total) return [{ t: 'text', text: T('nothingPending', lang) }, asOfPart(p.asOf)];
     const parts = [];
     const dueLine = x => x.title + (x.due_date ? ' (' + x.due_date + ')' : '');
     if (p.delegation.count) {
@@ -325,6 +326,7 @@
       parts.push({ t: 'title', text: 'FMS me aapke step: ' + p.fms.count });
       parts.push({ t: 'list', items: p.fms.top.map(r => r.id + (r.party ? ' · ' + r.party : '') + ' — ' + stepLine(r)) });
     }
+    parts.push(asOfPart(p.asOf));
     const btns = [];
     if (p.delegation.count || p.checklist.count) btns.push({ label: 'All Tasks kholo', act: { k: 'nav', page: 'alltasks' } });
     const pages = Array.from(new Set(p.fms.top.map(r => r.page)));
@@ -354,8 +356,11 @@
     if (hasAny(q, KB().refuseWords)) { logQ('blocked', q, 'refused'); return reply([{ t: 'text', text: T('refuse', lang) }]); }
     if (ref) return runLookup(ref, lang, q);
     if (hasAny(q, KB().pendingWords)) return runPending(lang, q);
+    const live = liveIntent(q);
+    if (live) return runLive(live.fn, lang, q);
     const countType = countIntent(q);
     if (countType) return runSummary(countType, lang, q);
+    if (hasAny(q, KB().countWords)) return clarifyLive(q, lang);
     if (hasAny(q, KB().offTopicWords)) { logQ('blocked', q, 'off-topic'); return reply([{ t: 'text', text: T('offTopic', lang) }]); }
 
     const words = tokens(q);
@@ -369,9 +374,18 @@
     const wantsAction = hasAny(q, KB().actionWords) && !hasAny(q, KB().howWords);
     const upset = hasAny(q, KB().rudeWords);
     if (upset && !hits.length) { logQ(kind || 'q', q, 'upset', false); return reply([{ t: 'text', text: T('upset', lang) }]); }
+    if (!hits.length && periodOf(q) && !wantsAction) return clarifyLive(q, lang); // "aaj ka …" → offer the live figures
     if (!hits.length) {
       logQ(kind || 'q', q, wantsAction ? 'no-change' : '', wantsAction);
       return reply([{ t: 'text', text: T(wantsAction ? 'noChangeBare' : 'unknown', lang) }]);
+    }
+    // Not sure which one is meant → offer the top 2-3 instead of showing a possibly wrong answer.
+    const top = hits[0], second = hits[1];
+    const sure = top.cover === 1 && (!second || top.score >= second.score * 1.3 || top.d.page === page || top.d.kind === 'note'); // admin's own note counts as sure
+    if (!sure && !wantsAction) {
+      logQ(kind || 'q', q, 'clarify:' + hits.map(x => x.d.id).join(','), true);
+      return reply((upset ? [{ t: 'text', text: T('sorryShort', lang) }] : []).concat([{ t: 'text', text: T('clarify', lang) },
+        { t: 'buttons', items: hits.slice(0, 3).map(x => ({ label: x.d.title, act: { k: 'doc', id: x.d.id } })) }]));
     }
     const parts = [];
     if (upset) parts.push({ t: 'text', text: T('sorryShort', lang) });
@@ -413,12 +427,33 @@
     return '';
   }
   const SUM_NAME = { o2d: 'O2D order', sfms: 'Service complaint', purchase: 'Purchase PO' };
+  // "aaj / kal / is hafte / is mahine" → count what came in that time instead of everything open
+  function periodOf(q) {
+    const k = KB().periodWords || {};
+    return ['today', 'yesterday', 'week', 'month'].find(p => hasAny(q, k[p])) || '';
+  }
+  const PERIOD_NAME = { today: 'Aaj', yesterday: 'Kal', week: 'Is hafte', month: 'Is mahine' };
+  const dmy = d => String(d || '').split('-').reverse().join('-');
   function summaryParts(res, lang) {
     const parts = [], pages = [];
     (res.results || []).forEach(r => {
       const name = SUM_NAME[r.type] || r.type;
       if (r.noAccess) { parts.push({ t: 'text', text: name + ': ' + T('refNoAccess', lang) }); return; }
       if (r.failed) { parts.push({ t: 'text', text: name + ': ' + T('busy', lang) }); return; }
+      if (r.period) {
+        const when = PERIOD_NAME[r.period] + ' (' + dmy(r.from) + (r.to !== r.from ? ' se ' + dmy(r.to) : '') + ')';
+        parts.push({ t: 'title', text: when + ' aaye ' + name + ': ' + r.created });
+        if (r.created) {
+          const items = [];
+          if (r.running) items.push('Abhi chal rahe: ' + r.running);
+          if (r.hold) items.push('Hold par: ' + r.hold);
+          if (r.done) items.push('Poore ho gaye: ' + r.done);
+          if (r.cancelled) items.push('Cancel: ' + r.cancelled);
+          parts.push({ t: 'list', items });
+        }
+        if (r.page && r.page !== currentPage()) pages.push(r.page);
+        return;
+      }
       if (!r.open) { parts.push({ t: 'text', text: T('summaryNone', lang, { what: name }) }); return; }
       parts.push({ t: 'title', text: name + ': ' + r.open + ' chal rahe hain' + (r.lines && r.lines !== r.open ? ' (' + r.lines + ' product line)' : '') });
       const items = [];
@@ -427,16 +462,89 @@
       if (items.length) parts.push({ t: 'list', items });
       if (r.page && r.page !== currentPage()) pages.push(r.page);
     });
+    parts.push(asOfPart(res.asOf));
     if (pages.length) parts.push({ t: 'buttons', items: pages.map(pg => ({ label: pageTitle(pg) + ' kholo', act: { k: 'nav', page: pg } })) });
     return parts;
   }
   async function runSummary(type, lang, q) {
     await typing(true);
     try {
-      const res = await api('/api/sahayak/summary' + (type === 'all' ? '' : '?type=' + type));
-      logQ('lookup', q, 'summary:' + type, true);
+      const period = periodOf(q);
+      const qs = [type === 'all' ? '' : 'type=' + type, period ? 'period=' + period : ''].filter(Boolean).join('&');
+      const res = await api('/api/sahayak/summary' + (qs ? '?' + qs : ''));
+      logQ('lookup', q, 'summary:' + type + (period ? ':' + period : ''), true);
       reply(summaryParts(res, lang));
     } catch (e) { replyError(e, lang); }
+  }
+  const inr = n => '\u20B9' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+  const asOfPart = asOf => ({ t: 'note', text: 'Data: ' + (asOf ? dmy(String(asOf).slice(0, 10)) + String(asOf).slice(10) : '') + ' tak (IST)' });
+  // Live figures: aaj_ke_orders / aaj_ki_sale / scot_calls / attendance_aaj (+ leads, cheques).
+  // Returns { fn } when the question clearly asks for one, { clarify } when it asks "kitne" about nothing known.
+  function liveIntent(q) {
+    const k = KB().liveWords || {};
+    const counted = hasAny(q, KB().countWords);
+    const period = periodOf(q);
+    const how = hasAny(q, KB().howWords) && !counted && !period;
+    if (how) return null;
+    const asked = counted || !!period || hasAny(q, k.ask);
+    const has = t => hasAny(q, k[t]);
+    if (has('sales')) return { fn: 'sales' };
+    if (has('attendance') && (asked || hasAny(q, k.attendanceStrong))) return { fn: 'attendance' };
+    if (has('scot') && asked) return { fn: 'scot' };
+    if (has('orders') && (period || hasAny(q, k.newWords))) return { fn: 'orders' };
+    if (has('leads') && asked) return { fn: 'leads' };
+    if (has('cheques') && asked) return { fn: 'cheques' };
+    return null;
+  }
+  async function runLive(fn, lang, q, forcePeriod) {
+    await typing(true);
+    const period = forcePeriod || periodOf(q) || 'today';
+    try {
+      const r = await api('/api/sahayak/stats?fn=' + fn + '&period=' + period);
+      logQ('lookup', q, 'stats:' + fn + ':' + period, true);
+      if (r.noAccess) return reply([{ t: 'text', text: T('statsNoAccess', lang, { page: pageTitle(r.page) }) }, asOfPart(r.asOf)]);
+      const when = PERIOD_NAME[r.period] + ' (' + dmy(r.from) + (r.to !== r.from ? ' se ' + dmy(r.to) : '') + ')';
+      const parts = [];
+      const names = (label, list) => list.length ? label + ': ' + list.slice(0, 15).join(', ') + (list.length > 15 ? ' … (+' + (list.length - 15) + ')' : '') : '';
+      if (fn === 'orders') {
+        parts.push({ t: 'title', text: when + ' aaye O2D order: ' + r.count + ' — ' + inr(r.value) });
+        if (r.count) parts.push({ t: 'list', items: [r.running && 'Abhi chal rahe: ' + r.running, r.hold && 'Hold par: ' + r.hold, r.done && 'Poore ho gaye: ' + r.done, r.cancelled && 'Cancel: ' + r.cancelled].filter(Boolean) });
+        parts.push({ t: 'note', text: T('ordersNote', lang) });
+      } else if (fn === 'sales') {
+        parts.push({ t: 'title', text: when + ' ki sale: ' + r.count + ' bill — ' + inr(r.value) }, { t: 'note', text: T('salesNote', lang) });
+      } else if (fn === 'scot') {
+        const items = [];
+        if (r.planned != null) items.push('Aaj ki list: ' + r.planned + ', unme se ho gaye: ' + r.plannedDone + ', baaki: ' + Math.max(r.planned - r.plannedDone, 0));
+        items.push('Kul call ho gaye: ' + r.done);
+        r.byWho.slice(0, 8).forEach(x => items.push(x.name + ': ' + x.n));
+        items.push('Order mile: ' + r.orders + (r.orders ? ' — ' + inr(r.orderAmount) : ''));
+        parts.push({ t: 'title', text: when + ' SCOT calls' }, { t: 'list', items });
+      } else if (fn === 'attendance') {
+        parts.push({ t: 'title', text: when + ' attendance (' + r.staff + ' staff)' });
+        if (r.oneDay) {
+          parts.push({ t: 'list', items: ['Present: ' + r.present.length, 'Absent: ' + r.absent.length, 'Leave par: ' + r.onLeave.length, r.off.length ? 'Week off / chhutti: ' + r.off.length : ''].filter(Boolean) });
+          [names('Present', r.present), names('Absent', r.absent), names('Leave par', r.onLeave)].filter(Boolean).forEach(t => parts.push({ t: 'text', text: t }));
+        } else {
+          parts.push({ t: 'list', items: ['Present din (kul): ' + r.presentDays, 'Absent din (kul): ' + r.absentDays, 'Leave din (kul): ' + r.leaveDays] });
+        }
+      } else if (fn === 'leads') {
+        parts.push({ t: 'title', text: when + ' leads' }, { t: 'list', items: ['Incoming: ' + r.incoming, 'Outgoing: ' + r.outgoing] });
+      } else if (fn === 'cheques') {
+        parts.push({ t: 'title', text: when + ' cheque' }, { t: 'list', items: ['Aaye: ' + r.received + ' — ' + inr(r.amount), 'Clear hue: ' + r.cleared, 'Bounce: ' + r.bounced] });
+      }
+      parts.push(asOfPart(r.asOf));
+      if (r.page && r.page !== currentPage()) parts.push({ t: 'buttons', items: [{ label: pageTitle(r.page) + ' kholo', act: { k: 'nav', page: r.page } }] });
+      reply(parts);
+    } catch (e) { replyError(e, lang); }
+  }
+  // "kitne …" about nothing we know → ask with buttons instead of guessing.
+  function clarifyLive(q, lang) {
+    const period = periodOf(q) || 'today';
+    const w = PERIOD_NAME[period];
+    logQ('q', q, 'clarify:live', true);
+    return reply([{ t: 'text', text: T('clarify', lang) }, { t: 'buttons', items: [
+      { label: w + ' ke order', act: { k: 'live', fn: 'orders', period } }, { label: w + ' ki sale', act: { k: 'live', fn: 'sales', period } },
+      { label: w + ' ki attendance', act: { k: 'live', fn: 'attendance', period } }, { label: w + ' ki SCOT calls', act: { k: 'live', fn: 'scot', period } }] }]);
   }
   function replyError(e, lang) {
     reply([{ t: 'text', text: T(e && e.offline ? 'offline' : 'busy', lang) }]);
@@ -488,6 +596,7 @@
       return;
     }
     if (act.k === 'ask') return handleQuestion(act.q, 'chip');
+    if (act.k === 'live') { pushMsg({ from: 'me', parts: [{ t: 'text', text: label }] }); return runLive(act.fn, 'hi', label, act.period); }
     await ensureKb().catch(() => null);
     pushMsg({ from: 'me', parts: [{ t: 'text', text: label }] });
     if (act.k === 'doc') {
@@ -661,6 +770,7 @@
   function autoGrow() {
     el.input.style.height = 'auto';
     el.input.style.height = Math.min(el.input.scrollHeight, 120) + 'px';
+    el.input.style.overflowY = el.input.scrollHeight > 120 ? 'auto' : 'hidden';
   }
 
   // ── build ──
@@ -739,7 +849,7 @@
   .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
   @keyframes blink{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
   form{display:flex;align-items:flex-end;gap:6px;padding:10px;border-top:1px solid #e2e8f0;background:#fff;flex:none}
-  textarea{flex:1;min-height:44px;max-height:120px;resize:none;border:1.5px solid #e2e8f0;border-radius:14px;padding:11px 12px;
+  textarea{flex:1;min-height:44px;max-height:120px;resize:none;overflow-y:hidden;border:1.5px solid #e2e8f0;border-radius:14px;padding:11px 12px;
     font:16px/1.35 Inter,system-ui,sans-serif;color:#0f172a;background:#f8fafc;outline:none}
   textarea:focus{border-color:var(--color-primary,#010371);background:#fff;box-shadow:0 0 0 3px rgba(1,3,113,.12)}
   .send{width:44px;height:44px;border-radius:14px;border:none;background:var(--color-primary,#010371);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}

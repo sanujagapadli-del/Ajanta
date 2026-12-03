@@ -60,6 +60,10 @@ window.SAHAYAK_KB = {
     tooLong: { hi: 'Sawaal chhota likhiye (300 akshar tak).', en: 'Please keep the question short (up to 300 characters).' },
     alsoSee: { hi: 'Ye bhi dekhiye:', en: 'See also:' },
     summaryNone: { hi: '{what}: abhi koi khula nahi hai.', en: '{what}: nothing open right now.' },
+    clarify: { hi: 'Pakka samajh nahi aaya, ji. Inme se kaunsa dekhna hai?', en: 'I am not sure what you mean. Which one of these?' },
+    ordersNote: { hi: 'Order value = rate x qty (cancel hue item chhod kar), jaise MD Summary me.', en: 'Order value = rate x qty (cancelled items left out), same as MD Summary.' },
+    statsNoAccess: { hi: 'Ye ginti sirf unhe dikhti hai jinke paas {page} ka access hai.', en: 'These figures are shown only to logins with {page} access.' },
+    salesNote: { hi: 'Sale = us din bane bill (O2D ka Make Bill step) ka amount, jaise MD Summary me.', en: 'Sales = amount of bills made (O2D Make Bill step), same as MD Summary.' },
     nothingPending: { hi: 'Aapka koi kaam pending nahi hai. Badhiya!', en: 'Nothing is pending for you.' }
   },
 
@@ -96,7 +100,7 @@ window.SAHAYAK_KB = {
   ],
 
   // Words ignored in matching (question words, fillers).
-  stop: ['kaise', 'kese', 'kaisa', 'kya', 'kyu', 'kyun', 'kyon', 'hai', 'hain', 'ho', 'tha', 'the', 'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'mai', 'se', 'par', 'pe', 'aur', 'ya', 'bhi', 'to', 'toh', 'na', 'nahi', 'nhi', 'ek', 'koi', 'kuch', 'karna', 'karne', 'karte', 'karein', 'kare', 'karu', 'karun', 'kar', 'kre', 'krna', 'hota', 'hoti', 'hote', 'jata', 'jati', 'jaate', 'kab', 'kaha', 'kahan', 'kon', 'kaun', 'mera', 'meri', 'mere', 'apna', 'apne', 'ye', 'yeh', 'wo', 'woh', 'is', 'us', 'please', 'plz', 'pls', 'bata', 'batao', 'bataiye', 'batayein', 'samjhao', 'samjhaiye', 'ji', 'sir', 'madam', 'how', 'what', 'why', 'when', 'where', 'who', 'do', 'does', 'did', 'i', 'my', 'me', 'we', 'a', 'an', 'the', 'of', 'in', 'on', 'for', 'and', 'or', 'can', 'is', 'are', 'it', 'this', 'that', 'with', 'tell', 'about',
+  stop: ['kaise', 'kese', 'kaisa', 'kya', 'kyu', 'kyun', 'kyon', 'hai', 'hain', 'ho', 'tha', 'the', 'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'mai', 'se', 'par', 'pe', 'aur', 'ya', 'bhi', 'to', 'toh', 'na', 'nahi', 'nhi', 'ek', 'koi', 'kuch', 'karna', 'karne', 'karte', 'karein', 'kare', 'karu', 'karun', 'kar', 'kre', 'krna', 'hota', 'hoti', 'hote', 'jata', 'jati', 'jaate', 'kab', 'kaha', 'kahan', 'aaj', 'aj', 'kal', 'kon', 'kaun', 'mera', 'meri', 'mere', 'apna', 'apne', 'ye', 'yeh', 'wo', 'woh', 'is', 'us', 'please', 'plz', 'pls', 'bata', 'batao', 'bataiye', 'batayein', 'samjhao', 'samjhaiye', 'ji', 'sir', 'madam', 'how', 'what', 'why', 'when', 'where', 'who', 'do', 'does', 'did', 'i', 'my', 'me', 'we', 'a', 'an', 'the', 'of', 'in', 'on', 'for', 'and', 'or', 'can', 'is', 'are', 'it', 'this', 'that', 'with', 'tell', 'about',
     'chahiye', 'chahta', 'chahti', 'chahte', 'milega', 'milegi', 'milta', 'milti', 'sakta', 'sakti', 'sakte', 'hoga', 'hogi', 'honge', 'lena', 'lu', 'lun', 'loon', 'dena', 'du', 'dun', 'doon',
     'khulta', 'khulti', 'khulte', 'agar', 'wala', 'wale', 'wali', 'usko', 'uske', 'unke', 'iske', 'isko', 'baad', 'pehle', 'deta', 'dete', 'deti', 'leta', 'lete', 'leti', 'hoti', 'samajhna', 'samajh', 'abhi', 'kuchh',
     'कैसे', 'क्या', 'है', 'हैं', 'का', 'की', 'के', 'को', 'में', 'से', 'पर', 'लें', 'ले', 'लूँ', 'करें', 'करना', 'करूँ', 'कब', 'कहाँ', 'कौन', 'मेरा', 'मेरी', 'मेरे', 'मुझे', 'और', 'ये', 'यह', 'वो', 'जी'],
@@ -114,7 +118,25 @@ window.SAHAYAK_KB = {
   greetWords: ['hi', 'hii', 'hello', 'helo', 'hey', 'namaste', 'namaskar', 'ram ram', 'good morning', 'gm', 'नमस्ते'],
   thanksWords: ['thanks', 'thank you', 'thanku', 'thx', 'dhanyavad', 'dhanyawad', 'shukriya', 'धन्यवाद'],
   // "How many are running" questions -> live counts per FMS.
-  countWords: ['kitne', 'kitni', 'kitna', 'count', 'total', 'how many', 'ginti', 'sankhya', 'कितने', 'कितनी'],
+  countWords: ['kitne', 'kitni', 'kitna', 'kitnee', 'kitane', 'ketne', 'count', 'total', 'kul', 'how many', 'how much', 'ginti', 'sankhya', 'कितने', 'कितनी', 'कितना', 'कुल'],
+  // Live figures (server route /api/sahayak/stats). Spelling mistakes on purpose.
+  liveWords: {
+    orders: ['order', 'orders', 'ordar', 'odar', 'ordr', 'oder', 'ordre', 'aadesh', 'ऑर्डर', 'आर्डर', 'ओडर'],
+    newWords: ['aaye', 'aaya', 'aayi', 'aayega', 'aayenge', 'aye', 'aya', 'ayi', 'ayega', 'aaye hai', 'entry', 'naye', 'naya', 'new', 'aae', 'आए', 'आये', 'आया'],
+    sales: ['sale', 'sales', 'sell', 'sells', 'selling', 'sel', 'seel', 'sail', 'bikri', 'bikree', 'bikrii', 'vikri', 'turnover', 'billing', 'bill bane', 'bill bana', 'kitne bill', 'kitne ka bill', 'सेल', 'बिक्री', 'बिकरी', 'बिल बने'],
+    scot: ['scot', 'skot', 'scott', 'scoot', 'स्कॉट', 'call', 'calls', 'calling', 'kol', 'कॉल'],
+    attendance: ['present', 'persent', 'presant', 'prasent', 'prsent', 'hajir', 'hazir', 'haziri', 'hajri', 'hajiri', 'attendance', 'attendence', 'atendance', 'absent', 'absant', 'gayab', 'punch', 'chutti par', 'chhutti par', 'leave par', 'office aaye', 'office aaya', 'kaun aaya', 'kon aaya', 'उपस्थित', 'हाज़िर', 'हाजिर', 'गैरहाजिर', 'अनुपस्थित', 'छुट्टी पर', 'हाजिरी'],
+    attendanceStrong: ['present', 'persent', 'presant', 'absent', 'absant', 'gayab', 'hajir', 'hazir', 'उपस्थित', 'हाज़िर', 'हाजिर', 'गैरहाजिर', 'अनुपस्थित'],
+    leads: ['lead', 'leads', 'enquiry', 'inquiry', 'लीड'],
+    cheques: ['cheque', 'cheques', 'chek', 'check bounce', 'bounce', 'चेक'],
+    ask: ['kaun', 'kon', 'who', 'list', 'kya hai', 'kya hua', 'batao', 'bataiye', 'dikhao', 'status', 'कौन', 'बताओ']
+  },
+  periodWords: {
+    today: ['aaj', 'aj', 'aaja', 'today', 'tday', 'aaj ke', 'aaj ka', 'abhi tak', 'आज'],
+    yesterday: ['kal', 'yesterday', 'kal ke', 'कल'],
+    week: ['is hafte', 'is week', 'this week', 'hafte', 'week', 'saptah'],
+    month: ['is mahine', 'is month', 'this month', 'mahine', 'month', 'mahina']
+  },
   pendingWords: ['mere pending', 'mera pending', 'pending kaam', 'pending task', 'baki kaam', 'baaki kaam', 'mera kaam', 'mere kaam', 'my pending', 'my tasks', 'my work'],
 
   // Page guides: how to use each ERP page (first guide of a page answers "Ye page kaise use karein"). Shape:
