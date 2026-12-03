@@ -19687,7 +19687,7 @@ function renderDashO2dHold() {
 const o2dHoldLabel = o => o.holdType === 'stock' ? '📦 Stock nahi' : '💰 Outstanding';
 const o2dHoldBadge = o => o.onHold ? ` <span class="status-badge" style="background:${o.holdType === 'stock' ? 'var(--color-danger-bg);color:var(--color-danger-text)' : 'var(--color-warning-bg);color:var(--color-warning-text)'}" title="⏸ Hold — ${esc(o.holdReason || '')}">⏸ ${o2dHoldLabel(o)}</span>` : '';
 // Net of the order's CD % (client video 2026-10-29) — matches the Tally bill.
-const o2dOrderValue = o => (o.products || []).filter(p => !p.cancelled).reduce((a, p) => a + (Number(p.rate) || 0) * (Number(p.qty) || 0), 0) * (100 - (Number(o.discountPct) || 0)) / 100;
+const o2dOrderValue = o => (o.products || []).filter(p => !p.cancelled || o.waitingStock).reduce((a, p) => a + (Number(p.rate) || 0) * (Number(p.qty) || 0), 0) * (100 - (Number(o.discountPct) || 0)) / 100;
 async function o2dCancelOrder(orderNo) {
   const reason = (await uiPrompt(`Cancel ${orderNo}? It stops at the current step.\n\nReason:`) || '').trim();
   if (!reason) return;

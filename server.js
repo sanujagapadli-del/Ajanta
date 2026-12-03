@@ -6948,6 +6948,10 @@ async function getO2dOrders() {
     // Shown on the Dashboard row — a restarted order comes back to every step's doer (client list 10-26 #4).
     if (o.restartCount && f.restarted_at) Object.assign(o, { restartedBy: f.restarted_by || '', restartedAt: f.restarted_at });
     if (f.carried_by) Object.assign(o, { carriedBy: f.carried_by, carriedSetBy: f.carried_set_by || '' });
+    // Every item Not Available at Good Check + 📦 stock hold = waiting for stock, not cancelled (client 2026-12-03).
+    if (o.allNotAvailable && f.on_hold && f.hold_type === 'stock' && !f.cancelled) {
+      Object.assign(o, { cancelled: false, closed: false, cancelledStepLabel: '', waitingStock: true });
+    }
     if (f.cancelled && !o.closed) { o.cancelled = true; o.closed = true; o.cancelledStepLabel = o.cancelledStepLabel || 'Cancelled'; }
     if (f.cancelled) Object.assign(o, { cancelReason: f.cancel_reason || '', cancelledBy: f.cancelled_by || '', cancelledAt: f.cancelled_at || '' });
     if (f.on_hold && !o.closed) Object.assign(o, { onHold: true, holdType: f.hold_type || 'other', holdReason: f.hold_reason || '', holdBy: f.hold_by || '', holdAt: f.hold_at || '' });
@@ -7129,6 +7133,7 @@ async function readO2dOrdersFromSheet() {
         currentStep = orderLevelCancel.currentStep;
         cancelledStepLabel = O2D_STEPS[currentStep].label;
       } else if (!activeLines.length) {
+        o.allNotAvailable = true; // a 📦 stock hold turns this back into "waiting" — see getO2dOrders
         cancelled = true;
         currentStep = GOOD_CHECK_IDX;
         cancelledStepLabel = O2D_STEPS[GOOD_CHECK_IDX].label;
@@ -9739,6 +9744,18 @@ async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
     requestBody: { valueInputOption: 'RAW', data: batchData }
   });
 
+  // Good Check left EVERY line of the order "Not Available" — the PUT step route puts it on
+  // 📦 Hold — Stock nahi instead of letting it read as Cancelled (client 2026-12-03).
+  let allNotAvailable = false;
+  if (stepNum === 2) {
+    const gcIdx = colToIdx(stepDef.status) - cOffset;
+    const written = {};
+    targetRows.forEach(rn => { written[rn] = perRowStatus[rn] || defaultStatus; });
+    const gc = [];
+    keyRows.forEach((r, i) => { if ((r[qOffset] || '') === orderNo) gc.push(written[O2D_DATA_START_ROW + i] || r[gcIdx] || ''); });
+    allNotAvailable = gc.length > 0 && gc.every(s => s === 'No');
+  }
+
   // Point 1 — partial dispatch: fewer pieces were available than ordered.
   // Shrink this row's own qty to what's actually available (it proceeds
   // through the remaining steps normally) and clone the shortfall into a
@@ -9822,7 +9839,7 @@ async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
     }
   }
 
-  return { rowsUpdated: targetRows.length, counterName };
+  return { rowsUpdated: targetRows.length, counterName, allNotAvailable };
 }
 
 // Step 3 ("Call Made By CRM When Add More Order") — CRM calls the dealer to
@@ -9943,9 +9960,17 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
     if (!(await assertIsStepDoer(res, 'o2d_step_doers', stepNum, req.session.userId, req.session.role))) return;
     if (await o2dOrderOnHold(orderNo)) return res.status(409).json({ error: 'Order is on Hold — resume it first' });
     const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
-    const { rowsUpdated, counterName } = await writeO2dStepForOrder(sheetsApi, orderNo, stepNum, { ...req.body, _userId: req.session.userId });
+    const { rowsUpdated, counterName, allNotAvailable } = await writeO2dStepForOrder(sheetsApi, orderNo, stepNum, { ...req.body, _userId: req.session.userId });
     if (rowsUpdated === -1) return res.status(400).json({ error: 'Invalid step number' });
     if (rowsUpdated === 0) return res.status(404).json({ error: `No pending rows for this step under order ${orderNo}` });
+    // Every item Not Available → 📦 Hold — Stock nahi, not Cancelled (client 2026-12-03). getO2dOrders reads
+    // this hold as "waiting for stock"; Resume puts the order back at Good Check.
+    if (stepNum === 2 && allNotAvailable) {
+      await withO2dOrderTables(() => db.query(
+        `INSERT INTO o2d_order_flags (order_no, on_hold, hold_reason, hold_type, hold_by, hold_at) VALUES (?,1,?,'stock',?,NOW())
+         ON DUPLICATE KEY UPDATE on_hold=1, hold_reason=VALUES(hold_reason), hold_type='stock', hold_by=VALUES(hold_by), hold_at=VALUES(hold_at)`,
+        [orderNo, 'Stock nahi — saare item Not Available (Good Check)', req.session.name || '']));
+    }
 
     // Make Bill (step 4) — WhatsApp the dealer as soon as the invoice is
     // uploaded. Only fires when there's actually a phone number on file
@@ -10131,6 +10156,17 @@ app.post('/api/o2d-fms/order/:orderNo/hold', requireAuth, async (req, res) => {
     // The 2nd kind is "Outstanding" (client video 2026-11-16: "do hi kaaran hain — stock nahi aur hold"); reason optional.
     if (hold && holdType === 'other' && !reason) reason = 'Outstanding';
     if (hold && holdType === 'stock' && !reason) reason = 'Stock not available';
+    // Resume of an order whose every item was Not Available (client 2026-12-03): stock has come, so its
+    // Good Check answers are cleared and the order is back at Good Check — not read as Cancelled.
+    if (!hold) {
+      const o = (await getO2dOrders()).find(x => x.orderNo === orderNo);
+      if (o && o.waitingStock) {
+        const gc = O2D_STEPS[1];
+        const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
+        const ranges = o.rows.flatMap(rn => [gc.actual, gc.status, ...gc.extra.map(e => e.col)].map(c => `'${O2D_TAB}'!${c}${rn}`));
+        await sheetsApi.spreadsheets.values.batchClear({ spreadsheetId: O2D_SHEET_ID, requestBody: { ranges } });
+      }
+    }
     await withO2dOrderTables(() => db.query(
       `INSERT INTO o2d_order_flags (order_no, on_hold, hold_reason, hold_type, hold_by, hold_at) VALUES (?,?,?,?,?,NOW())
        ON DUPLICATE KEY UPDATE on_hold=VALUES(on_hold), hold_reason=VALUES(hold_reason), hold_type=VALUES(hold_type), hold_by=VALUES(hold_by), hold_at=VALUES(hold_at)`,
