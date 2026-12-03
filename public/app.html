@@ -2700,6 +2700,14 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
     </div>
     <div id="ddmWrap"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>
   </div>
+  <div id="page-sahayak" class="page">
+    <div style="background:var(--surface);border-radius:16px;border:1px solid var(--gray-200);padding:14px 18px;margin-bottom:14px">
+      <div style="font-size:19px;font-weight:900;color:var(--gray-900)">Ajanta Sahayak</div>
+      <div style="font-size:12.5px;color:var(--gray-500);margin-top:4px">Help panel ke jawab yahan sambhaliye. Notes = aapke likhe sawaal-jawab (Sahayak inhe sabse pehle dikhata hai). Unanswered = jin sawaalon ka jawab nahi mila. Chats = pichhle 30 din ke sawaal (iske baad apne aap hat jaate hain).</div>
+      <div id="shTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"></div>
+    </div>
+    <div id="shWrap"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>
+  </div>
   <div id="page-checklist-master" class="page">
     <div style="background:var(--surface);border-radius:16px;border:1px solid var(--gray-200);box-shadow:0 2px 12px rgba(1,80,170,.05);padding:16px 18px;margin-bottom:14px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -5455,7 +5463,7 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {asmp:'ASMP','training-videos':'Training Videos',beat:'Beat','my-expense':'My Expense',rental:'Rental','dropdown-master':'Dropdown Master',dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',attendance:'Attendance',leave:'Leave',km:'Kilometer',tour:'Tour Expense',dealers:'Dealer Master',onboarding:'Dealer Onboarding',users:'Users',employees:'Employees',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',records:'Employee Records','service-fms':'Service FMS','o2d-fms':'O2D FMS','purchase-fms':'Purchase FMS','cheque-fms':'Collection FMS','replacement-fms':'Replacement FMS','lead-fms':'Lead FMS','gross-profit':'Gross Profit','petty-cash':'Petty Cash','net-profit':'Net Profit','sales-schedule':'Sales Schedule','price-catalogue':'Price List & Catalogue',stock:'Stock','checklist-master':'Checklist Master',ows:'OWS — Weekly Sales','vendor-ledger':'Vendor Replacement Ledger',samples:'Samples','market-holidays':'Market Holidays',mechanics:'Bahar ke Mechanics','delivery-partners':'Delivery Partners','dealer-whatsapp':'Dealer WhatsApp','drip-marketing':'Drip Marketing',collection:'Payment Follow-up','call-reports':'Call Reports',tea:'Tea Register',meca:'MECA',scot:'SCOT','md-summary':'MD Summary','fms-flows':'FMS Workflows','pc-followup':'PC Follow-up','vendor-bin':'Vendor Bin','four-as':'5AS — Bank allocation','vendor-outstanding':'Vendor Outstanding'};
+const pageTitles = {asmp:'ASMP','training-videos':'Training Videos',beat:'Beat','my-expense':'My Expense',rental:'Rental','dropdown-master':'Dropdown Master',sahayak:'Ajanta Sahayak',dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',attendance:'Attendance',leave:'Leave',km:'Kilometer',tour:'Tour Expense',dealers:'Dealer Master',onboarding:'Dealer Onboarding',users:'Users',employees:'Employees',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',records:'Employee Records','service-fms':'Service FMS','o2d-fms':'O2D FMS','purchase-fms':'Purchase FMS','cheque-fms':'Collection FMS','replacement-fms':'Replacement FMS','lead-fms':'Lead FMS','gross-profit':'Gross Profit','petty-cash':'Petty Cash','net-profit':'Net Profit','sales-schedule':'Sales Schedule','price-catalogue':'Price List & Catalogue',stock:'Stock','checklist-master':'Checklist Master',ows:'OWS — Weekly Sales','vendor-ledger':'Vendor Replacement Ledger',samples:'Samples','market-holidays':'Market Holidays',mechanics:'Bahar ke Mechanics','delivery-partners':'Delivery Partners','dealer-whatsapp':'Dealer WhatsApp','drip-marketing':'Drip Marketing',collection:'Payment Follow-up','call-reports':'Call Reports',tea:'Tea Register',meca:'MECA',scot:'SCOT','md-summary':'MD Summary','fms-flows':'FMS Workflows','pc-followup':'PC Follow-up','vendor-bin':'Vendor Bin','four-as':'5AS — Bank allocation','vendor-outstanding':'Vendor Outstanding'};
 
 function toggleMobileSidebar() {
   document.getElementById('sidebar').classList.toggle('mobile-open');
@@ -5546,6 +5554,7 @@ function navigate(page, el) {
   if (page==='md-summary') loadMdSummary();
   if (page==='checklist-master') loadChecklistMaster();
   if (page==='dropdown-master') loadDropdownMaster();
+  if (page==='sahayak') loadSahayakAdmin();
   if (page==='fms-flows') loadFmsFlows();
   if (page==='pc-followup') loadPcFollowup();
   if (page==='four-as') loadFourAs();
@@ -7735,6 +7744,7 @@ const PAGE_ACCESS_GROUPS = [
     { key: 'asmp', label: 'ASMP — MCAP, NBD CRR, Upsell Cross-Sell, Wallet Share, Leaking Bucket, 80/20 (boxes bhar sakte hain)' },
     { key: 'rental', label: 'Rental (kiraya — units, bill, payment; delete sirf Admin)' },
     { key: 'dropdown-master', label: 'Dropdown Master (sirf Admin)', info: 'sirf Admin' },
+    { key: 'sahayak', label: 'Ajanta Sahayak — help panel ka button (status sirf un pages ka jo is user ke khule hain)' },
   ]},
   { label: 'Forms', locked: false, pages: [
     { key: 'form-sfms-complaint', label: '+ New Complaint (Service)', deny: true, needs: ['service-fms'] },
@@ -28105,6 +28115,149 @@ async function saveDropdownList(key, btn) {
   showToast(`✅ ${DD_LABELS[key] || key} — ${r.items.length} options`);
 }
 
+// ── Ajanta Sahayak admin (2026-12-03): Notes (answers the panel gives first), Unanswered
+// (questions it could not answer), Chats (last 30 days, auto-deleted after). Admin only.
+// No sidebar item (client 2026-12-03): opened from the settings button in the Sahayak panel header.
+let shView = 'notes', shNotes = [], shUnans = [], shEdit = null, shChatDays = 7;
+async function loadSahayakAdmin(view) {
+  if (view) shView = view;
+  const wrap = document.getElementById('shWrap');
+  const [n, u] = await Promise.all([api('/api/sahayak/notes'), api('/api/sahayak/log?view=unanswered')]);
+  if (!n || n.error) { wrap.innerHTML = `<div class="empty">${esc((n && n.error) || 'Load failed')}</div>`; return; }
+  shNotes = n.notes || [];
+  shUnans = (u && u.rows) || [];
+  const tab = (k, label) => `<button class="btn btn-sm ${shView === k ? 'btn-primary' : 'btn-outline'}" onclick="loadSahayakAdmin('${k}')">${label}</button>`;
+  document.getElementById('shTabs').innerHTML = tab('notes', `Notes (${shNotes.length})`) + tab('unanswered', `Unanswered (${shUnans.length})`) + tab('chats', 'Chats');
+  if (shView === 'notes') renderSahayakNotes();
+  else if (shView === 'unanswered') renderSahayakUnanswered();
+  else loadSahayakChats();
+}
+function shPageOptions(sel) {
+  const keys = Object.keys(pageTitles).filter(k => k !== 'sahayak').sort((a, b) => pageTitles[a].localeCompare(pageTitles[b]));
+  return `<option value="">Har page (general)</option>` + keys.map(k => `<option value="${esc(k)}"${k === sel ? ' selected' : ''}>${esc(pageTitles[k])}</option>`).join('');
+}
+function renderSahayakNotes() {
+  const e = shEdit || { id: 0, page: '', question: '', keywords: '', answer: '' };
+  const q = (document.getElementById('shNoteSearch') || {}).value || '';
+  const ql = q.toLowerCase();
+  const list = shNotes.filter(x => !ql || [x.question, x.keywords, x.answer, pageTitles[x.page] || ''].join(' ').toLowerCase().includes(ql));
+  document.getElementById('shWrap').innerHTML = `
+    <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:14px;margin-bottom:12px">
+      <b>${e.id ? 'Note badlein' : 'Naya note'}</b>${e.fromQuestion ? `<span style="font-size:12px;color:var(--gray-500)"> — unanswered sawaal se</span>` : ''}
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;margin-top:10px" class="o2d-report-grid-2-even">
+        <label style="font-size:12px;color:var(--gray-600)">Page<select id="shNPage" style="${VRL_IN};margin-top:4px">${shPageOptions(e.page)}</select></label>
+        <label style="font-size:12px;color:var(--gray-600)">Sawaal (jaise staff puchhte hain)<input id="shNQ" maxlength="300" value="${esc(e.question)}" placeholder="jaise: Punch in kaise karein" style="${VRL_IN};margin-top:4px"/></label>
+      </div>
+      <label style="display:block;font-size:12px;color:var(--gray-600);margin-top:10px">Doosre shabd jo log likh sakte hain (space se alag)<input id="shNK" maxlength="500" value="${esc(e.keywords)}" placeholder="jaise: hajri attendance punch selfie" style="${VRL_IN};margin-top:4px"/></label>
+      <label style="display:block;font-size:12px;color:var(--gray-600);margin-top:10px">Jawab (chhota, simple, bina emoji)<textarea id="shNA" maxlength="4000" rows="4" style="${VRL_IN};margin-top:4px;resize:vertical">${esc(e.answer)}</textarea></label>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn btn-primary" onclick="saveSahayakNote(this)">Save</button>
+        ${e.id || e.fromQuestion || e.question ? `<button class="btn btn-outline" onclick="shEdit=null;renderSahayakNotes()">Cancel</button>` : ''}
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <input id="shNoteSearch" value="${esc(q)}" placeholder="Notes me dhoondhein" oninput="renderSahayakNotes();this.focus();this.setSelectionRange(this.value.length,this.value.length)" style="${VRL_IN};max-width:320px"/>
+      <span style="font-size:12px;color:var(--gray-500)">${list.length} note</span>
+    </div>
+    ${list.length ? `<div class="table-wrap" style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px"><table style="font-size:12.5px"><thead><tr><th>Page</th><th>Sawaal</th><th>Jawab</th><th>Kisne / kab</th><th></th></tr></thead><tbody>
+      ${list.map(x => `<tr><td style="white-space:nowrap">${esc(pageTitles[x.page] || (x.page ? x.page : 'Har page'))}</td><td><b>${esc(x.question)}</b>${x.keywords ? `<div style="font-size:11px;color:var(--gray-500)">${esc(x.keywords)}</div>` : ''}</td>
+        <td style="white-space:pre-wrap;max-width:420px">${esc(x.answer)}</td><td style="font-size:11.5px;color:var(--gray-500);white-space:nowrap">${esc(x.updated_by || '')}<br>${esc(x.updated_at || '')}</td>
+        <td style="white-space:nowrap"><button class="btn btn-sm btn-outline" onclick="editSahayakNote(${Number(x.id)})">Edit</button> <button class="btn btn-sm btn-outline" onclick="deleteSahayakNote(${Number(x.id)})">Delete</button></td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="empty">${q ? 'Koi note nahi mila' : 'Abhi koi note nahi. Upar se pehla note jodiye.'}</div>`}`;
+}
+function editSahayakNote(id) {
+  const x = shNotes.find(n => Number(n.id) === id);
+  if (!x) return;
+  shEdit = Object.assign({}, x);
+  renderSahayakNotes();
+  document.getElementById('shNQ').focus();
+}
+async function saveSahayakNote(btn) {
+  const body = { id: shEdit && shEdit.id || 0, page: document.getElementById('shNPage').value, question: document.getElementById('shNQ').value.trim(),
+    keywords: document.getElementById('shNK').value.trim(), answer: document.getElementById('shNA').value.trim() };
+  if (!body.question || !body.answer) { showToast('Sawaal aur jawab dono bhariye', 'error'); return; }
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api('/api/sahayak/notes', 'POST', body);
+  restore();
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  // A note written for an unanswered question marks that question handled.
+  if (shEdit && shEdit.fromQuestion) await api('/api/sahayak/log/resolve', 'POST', { question: shEdit.fromQuestion });
+  shEdit = null;
+  if (window.Sahayak && window.Sahayak.reloadKb) window.Sahayak.reloadKb();
+  showToast('Note save ho gaya');
+  loadSahayakAdmin('notes');
+}
+async function deleteSahayakNote(id) {
+  const x = shNotes.find(n => Number(n.id) === id);
+  if (!x || !await uiConfirm(`Note hatayein?\n"${x.question}"`)) return;
+  const r = await api(`/api/sahayak/notes/${id}`, 'DELETE');
+  if (!r || r.error) { showToast((r && r.error) || 'Delete nahi hua', 'error'); return; }
+  if (window.Sahayak && window.Sahayak.reloadKb) window.Sahayak.reloadKb();
+  showToast('Note hata diya');
+  loadSahayakAdmin('notes');
+}
+function renderSahayakUnanswered() {
+  const wrap = document.getElementById('shWrap');
+  if (!shUnans.length) { wrap.innerHTML = '<div class="empty">Koi unanswered sawaal nahi. Badhiya!</div>'; return; }
+  wrap.innerHTML = `<div class="table-wrap" style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px"><table style="font-size:12.5px"><thead><tr><th>Sawaal</th><th style="text-align:right">Kitni baar</th><th>Page</th><th>Kisne</th><th>Aakhri baar</th><th></th></tr></thead><tbody>
+    ${shUnans.map((x, i) => `<tr><td><b>${esc(x.question)}</b></td><td style="text-align:right">${Number(x.times) || 1}</td>
+      <td>${esc(String(x.pages || '').split(',').filter(Boolean).map(p => pageTitles[p] || p).join(', '))}</td><td style="font-size:12px">${esc(x.people || '')}</td>
+      <td style="white-space:nowrap;font-size:12px;color:var(--gray-500)">${esc(x.last_at || '')}</td>
+      <td style="white-space:nowrap"><button class="btn btn-sm btn-primary" onclick="answerSahayakQuestion(${i})">Jawab likhein</button> <button class="btn btn-sm btn-outline" onclick="resolveSahayakQuestion(${i})">Ho gaya</button></td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function answerSahayakQuestion(i) {
+  const x = shUnans[i];
+  if (!x) return;
+  const page = String(x.pages || '').split(',').filter(Boolean)[0] || '';
+  shEdit = { id: 0, page: pageTitles[page] ? page : '', question: x.question, keywords: '', answer: '', fromQuestion: x.question };
+  shView = 'notes';
+  loadSahayakAdmin('notes').then(() => document.getElementById('shNA').focus());
+}
+async function resolveSahayakQuestion(i) {
+  const x = shUnans[i];
+  if (!x) return;
+  const r = await api('/api/sahayak/log/resolve', 'POST', { question: x.question });
+  if (!r || r.error) { showToast((r && r.error) || 'Nahi hua', 'error'); return; }
+  loadSahayakAdmin('unanswered');
+}
+function shRefLabel(ref) {
+  if (!ref) return '';
+  if (ref === 'blocked') return 'mana kiya (topic band)';
+  if (ref === 'off-topic') return 'mana kiya (ERP se bahar)';
+  if (ref === 'no-change') return 'badlav maanga (mana)';
+  if (ref === 'pending') return 'pending kaam dikhaye';
+  if (ref.startsWith('status:')) return 'status: ' + ref.slice(7);
+  if (ref.startsWith('note:')) { const n = shNotes.find(x => 'note:' + x.id === ref); return 'note: ' + (n ? n.question : ref.slice(5)); }
+  if (ref.startsWith('guide:')) { const pg = ref.slice(6).split(':')[0]; return 'guide: ' + (pageTitles[pg] || pg); }
+  if (ref.startsWith('flow:')) return 'FMS: ' + ref.slice(5);
+  return ref;
+}
+async function loadSahayakChats(days) {
+  if (days) shChatDays = days;
+  const wrap = document.getElementById('shWrap');
+  const r = await api(`/api/sahayak/log?view=chats&days=${shChatDays}`);
+  if (!r || r.error) { wrap.innerHTML = `<div class="empty">${esc((r && r.error) || 'Load failed')}</div>`; return; }
+  const chats = [], byId = {};
+  (r.rows || []).forEach(x => {
+    const k = x.chat_id || ('row' + x.id);
+    if (!byId[k]) { byId[k] = { who: x.user_name, rows: [] }; chats.push(byId[k]); }
+    byId[k].rows.push(x);
+  });
+  const dayBtn = d => `<button class="btn btn-sm ${shChatDays === d ? 'btn-primary' : 'btn-outline'}" onclick="loadSahayakChats(${d})">${d === 1 ? 'Aaj' : d + ' din'}</button>`;
+  wrap.innerHTML = `<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">${dayBtn(1)}${dayBtn(7)}${dayBtn(30)}<span style="font-size:12px;color:var(--gray-500);margin-left:6px">${chats.length} chat, ${(r.rows || []).length} sawaal</span></div>
+    ${chats.length ? chats.map(c => {
+      const rows = c.rows.slice().reverse();
+      return `<div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:12px 14px;margin-bottom:10px">
+        <div style="font-size:12px;color:var(--gray-500);margin-bottom:6px"><b style="color:var(--gray-800)">${esc(c.who || '')}</b> · ${esc(rows[0].created_at)}</div>
+        ${rows.map(x => `<div style="display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:3px 0;border-top:1px dashed var(--gray-100)">
+          <span style="white-space:nowrap;color:var(--gray-400);font-size:11px">${esc(String(x.created_at).slice(11))}</span>
+          <span style="flex:1">${esc(x.question)}<span style="color:var(--gray-400)"> · ${esc(pageTitles[x.page] || x.page || '')}</span></span>
+          <span style="font-size:11.5px;${Number(x.answered) ? 'color:var(--gray-500)' : 'color:var(--color-danger);font-weight:700'}">${Number(x.answered) ? esc(shRefLabel(x.answer_ref)) : 'jawab nahi mila'}</span></div>`).join('')}
+      </div>`;
+    }).join('') : '<div class="empty">In dino me koi sawaal nahi</div>'}`;
+}
+
 // ── 💸 My Expense (Ajay sir's own daily kharcha, 2026-10-24) — server returns only the user's own rows.
 let myExp = { items: [], categories: [] };
 async function loadMyExpense() {
@@ -33468,7 +33621,7 @@ function loadSahayakLater() {
   if (!ME || !ME.sahayak || window.Sahayak) return;
   const go = () => {
     const add = src => new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
-    add('/sahayak-kb.js?v=1').then(() => add('/sahayak.js?v=1')).then(() => window.Sahayak && window.Sahayak.boot(ME)).catch(() => {});
+    add('/sahayak-kb.js?v=3').then(() => add('/sahayak.js?v=3')).then(() => window.Sahayak && window.Sahayak.boot(ME)).catch(() => {});
   };
   if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 3000 }); else setTimeout(go, 1500);
 }

@@ -21266,8 +21266,8 @@ app.get('/api/sahayak/me', requireAuth, async (req, res) => {
   catch (err) { sendServerError(res, err); }
 });
 
-// Notes: everyone with Sahayak reads them (they feed the search); only admin edits.
-app.get('/api/sahayak/notes', requireAuth, requireSahayak, async (req, res) => {
+// Notes: everyone with Sahayak reads them (they feed the search); admins read + edit them on the Sahayak page.
+app.get('/api/sahayak/notes', requireAuth, (req, res, next) => (req.session.role === 'admin' ? next() : requireSahayak(req, res, next)), async (req, res) => {
   try {
     await ensureSahayakTables();
     const [rows] = await db.query(`SELECT id, page, question, keywords, answer, updated_by,

@@ -129,6 +129,7 @@
     const put = (txt, w) => tokens(txt).forEach(t => tf.set(t, (tf.get(t) || 0) + w));
     put(d.title, 3); put(d.keywords || '', 2); put(d.body || '', 1);
     d.tf = tf;
+    d.titleSet = new Set(tokens(d.title));
     docs.push(d);
   }
   function buildKb(flows, notes) {
@@ -150,7 +151,7 @@
       });
     });
     (KB().guides || []).forEach((g, i) => {
-      addDoc(docs, { id: 'guide:' + (g.id || g.page || i), kind: 'guide', guide: g, page: g.page || '', title: g.title || '', keywords: g.keywords || '', body: [g.text].concat(g.steps || []).join(' ') });
+      addDoc(docs, { id: 'guide:' + (g.page || 'general') + ':' + i, kind: 'guide', guide: g, page: g.page || '', title: g.title || '', keywords: g.keywords || '', body: [g.text].concat(g.steps || []).join(' ') });
     });
     (notes || []).forEach(n => {
       addDoc(docs, { id: 'note:' + n.id, kind: 'note', note: n, page: n.page || '', title: n.question, keywords: n.keywords || '', body: n.answer });
@@ -191,16 +192,21 @@
     });
     const scored = [];
     kb.docs.forEach(d => {
-      let score = 0, hit = 0;
+      let score = 0, hit = 0, inTitle = 0;
       matches.forEach(m => {
-        let best = 0;
-        m.forEach(([v, s]) => { const w = d.tf.get(v); if (w) best = Math.max(best, s * kb.idf.get(v) * Math.sqrt(Math.min(w, 9))); });
-        if (best) { score += best; hit++; }
+        let best = 0, title = false;
+        m.forEach(([v, s]) => {
+          const w = d.tf.get(v);
+          if (!w) return;
+          const val = s * kb.idf.get(v) * Math.sqrt(Math.min(w, 9));
+          if (val > best) { best = val; title = s >= 0.8 && d.titleSet.has(v); }
+        });
+        if (best) { score += best; hit++; if (title) inTitle++; }
       });
       if (!hit) return;
       const cover = hit / qt.length;
       if (cover < 0.5) return;
-      let final = score * (0.4 + cover);
+      let final = score * (0.4 + cover) * (1 + 0.6 * inTitle / qt.length); // words found in the title count more
       if (page && d.page === page) final *= 1.25;
       if (d.kind === 'note') final *= 1.15; // admin's own answers win ties
       scored.push({ d, score: final, cover });
@@ -405,7 +411,13 @@
       const g = (KB().guides || []).find(x => x.page === page);
       const f = flows.find(x => x.page === page);
       logQ('chip', label + ' [' + page + ']', g ? 'guide:' + page : f ? 'flow:' + f.key : '', !!(g || f));
-      if (g) return reply(docParts(kb.docs.find(d => d.kind === 'guide' && d.guide === g), lang));
+      if (g) {
+        const parts = docParts(kb.docs.find(d => d.kind === 'guide' && d.guide === g), lang);
+        const more = kb.docs.filter(d => d.kind === 'guide' && d.page === page && d.guide !== g);
+        if (f) more.push(kb.docs.find(d => d.id === 'flow:' + f.key));
+        if (more.length) parts.push({ t: 'note', text: T('alsoSee', lang) }, { t: 'buttons', items: more.filter(Boolean).map(d => ({ label: d.title, act: { k: 'doc', id: d.id } })) });
+        return reply(parts);
+      }
       if (f) return reply(flowParts(f, lang));
       return reply([{ t: 'text', text: pageTitle(page) + ': ' + T('pageNoGuide', lang) }]);
     }
@@ -609,6 +621,7 @@
   const ICON_X = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>';
   const ICON_BACK = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></svg>';
   const ICON_NEW = '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>';
+  const ICON_GEAR = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>';
   const ICON_MENU = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h10"/></svg>';
   function svgBtn(cls, label, svg) {
     const b = h('button', { type: 'button', class: cls, 'aria-label': label, title: label });
@@ -722,11 +735,17 @@
     const who = h('div', { class: 'who' }, [h('b', { text: 'Ajanta Sahayak' }), h('span', { text: 'ERP help · online' })]);
     const again = svgBtn('icon', 'Nayi baat shuru karein', ICON_NEW);
     again.addEventListener('click', restart);
+    // Admins manage notes / unanswered / chats on the Sahayak page — reached only from here.
+    let manage = null;
+    if (me.admin) {
+      manage = svgBtn('icon', 'Sahayak sambhaliye (Notes, Unanswered, Chats)', ICON_GEAR);
+      manage.addEventListener('click', () => { if (typeof navigate === 'function') { navigate('sahayak', null); close(); } });
+    }
     el.close = svgBtn('icon close', 'Band karein', ICON_X);
     el.close.addEventListener('click', close);
 
     el.list = h('div', { class: 'list', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions', 'aria-label': 'Baatcheet' });
-    el.input = h('textarea', { rows: '1', maxlength: String(MAX_Q), placeholder: 'Sawaal likhiye… (jaise Ord-0552)', 'aria-label': 'Sawaal likhiye', enterkeyhint: 'send', autocomplete: 'off' });
+    el.input = h('textarea', { rows: '1', maxlength: String(MAX_Q), placeholder: 'Sawaal ya Ord-0552 likhiye', 'aria-label': 'Sawaal likhiye', enterkeyhint: 'send', autocomplete: 'off' });
     el.send = svgBtn('send', 'Bhejein', ICON_SEND);
     el.send.type = 'submit';
     el.send.disabled = true;
@@ -747,7 +766,7 @@
     });
 
     el.panel = h('div', { class: 'panel', id: 'sh-panel', role: 'dialog', 'aria-label': 'Ajanta Sahayak', hidden: true }, [
-      h('header', {}, [back, avatar, who, again, el.close]),
+      h('header', {}, [back, avatar, who, manage, again, el.close]),
       el.list, form,
       h('div', { class: 'foot', text: 'Sahayak sirf jaankari deta hai, kuch badalta nahi.' })
     ]);
@@ -773,11 +792,13 @@
   window.Sahayak = {
     boot(user) {
       if (!user || !user.sahayak || shadow) return;
-      me = { id: user.id, name: user.name || '' };
+      me = { id: user.id, name: user.name || '', admin: user.role === 'admin' };
       restore();
       build();
     },
     open: () => open(),
+    // the admin Sahayak page calls this after a note is saved / deleted
+    reloadKb: () => { kb = null; kbLoading = null; },
     // used by tests: run the matcher without the UI
     _debug: { search: (q, p) => ensureKb().then(() => search(q, p).map(s => ({ id: s.d.id, title: s.d.title, score: +s.score.toFixed(2) }))), findRef, langOf, tokens }
   };
