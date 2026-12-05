@@ -31341,7 +31341,7 @@ const gpShowSalesman = () => ME && (ME.pl_viewer || ME.sales_profile || !gpSales
 function gpTabsHtml() {
   const t = (v, label) => `<div class="tab ${gpView === v ? 'active' : ''}" onclick="gpSetView('${jsArg(v)}')">${label}</div>`;
   // Net Profit lives only here as a tab (client, 2026-10-17: sidebar page removed); Users → Access can untick it.
-  return `<div class="tab-group">${gpSalesOnly() ? '' : t('product', '📦 Product-wise') + t('dealer', '🏪 Dealer-wise') + t('vendor', '🏭 Vendor-wise')}${gpShowSalesman() ? t('salesman', '👤 Salesman-wise') : ''}${gpCanNp() ? t('np', '💰 Net Profit') + t('dnp', '🧮 Daily NP Calculator') : ''}</div>`;
+  return `<div class="tab-group">${gpSalesOnly() ? '' : t('product', '📦 Product-wise') + t('dealer', '🏪 Dealer-wise') + t('vendor', '🏭 Vendor-wise')}${gpShowSalesman() ? t('salesman', '👤 Salesman-wise') : ''}${gpCanNp() ? t('np', '💰 Net Profit') + t('dnp', '🧮 Daily NP Calculator') : ''}${ME && ME.role === 'admin' && !gpSalesOnly() ? t('ce', '🏦 Capital Employed') : ''}</div>`;
 }
 const gpCanNp = () => !gpSalesOnly() && canForm('net-profit');
 // ── Net Profit (client, 2026-10-12) = Gross Profit − expenses from Tally
@@ -31350,6 +31350,86 @@ const gpCanNp = () => !gpSalesOnly() && canForm('net-profit');
 // Tally's expenses, so deducting it again would count it twice. ──
 let npData = null, npOpenGroup = '';
 // ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
+// ── 🏦 Capital Employed (client video 2026-12-05 — step 1 of ROCE, the return % comes next):
+// stock value + spares value + debtors + bank balances + cash in hand − creditors. Tally balances as on the last sync;
+// stock = IMS current stock × cost rate (typed rate / latest PO). Admin only (bank + cash balances). ──
+let ceData = null, ceOpen = '', ceRateDraft = {};
+async function loadCapitalEmployed() {
+  const out = document.getElementById('gpResults');
+  out.innerHTML = `<div style="margin-bottom:12px">${gpTabsHtml()}</div><div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>`;
+  const d = await api('/api/reports/capital-employed');
+  if (gpView !== 'ce') return;
+  if (!d || d.error) { out.innerHTML = `<div style="margin-bottom:12px">${gpTabsHtml()}</div><div class="empty" style="background:var(--surface);border-radius:14px;border:1px solid var(--color-danger-border);color:var(--color-danger)">⚠️ ${esc((d && d.error) || 'Failed')}</div>`; return; }
+  ceData = d; ceRateDraft = {};
+  renderCapitalEmployed();
+}
+function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
+function ceRateEdit(inp) {
+  const v = inp.value.trim();
+  if (v === '') delete ceRateDraft[inp.dataset.item]; else ceRateDraft[inp.dataset.item] = v;
+  const b = document.getElementById('ceSaveRatesBtn'), n = Object.keys(ceRateDraft).length;
+  if (b) { b.style.display = n ? '' : 'none'; b.textContent = `💾 Save ${n} rate${n === 1 ? '' : 's'}`; }
+}
+// Same cost table as Gross Profit (product_costs) — the rate also costs that item's sales in GP.
+async function ceSaveRates(btn) {
+  const costs = Object.entries(ceRateDraft).map(([itemName, costRate]) => ({ itemName, costRate }));
+  const bad = costs.find(c => !(Number(c.costRate) > 0));
+  if (bad) { showToast(`Rate 0 se zyada honi chahiye: ${bad.itemName}`, 'error'); return; }
+  btn.disabled = true;
+  const r = await api('/api/reports/product-costs', 'PUT', { costs });
+  btn.disabled = false;
+  if (r.error) { showToast(r.error, 'error'); return; }
+  showToast(`✅ ${r.saved} rate${r.saved === 1 ? '' : 's'} saved`);
+  gpData = null; // GP costs changed too
+  loadCapitalEmployed();
+}
+function renderCapitalEmployed() {
+  const out = document.getElementById('gpResults'), d = ceData;
+  if (!d) return;
+  const t = d.totals;
+  const card = 'background:var(--surface);border:1px solid var(--gray-200);border-radius:16px;box-shadow:0 2px 12px rgba(1,80,170,.05)';
+  const td = 'padding:7px 10px;font-size:12.5px;border-top:1px solid var(--gray-100);text-align:right;white-space:nowrap';
+  const th = 'padding:8px 10px;font-size:11px;font-weight:800;color:var(--gray-500);text-transform:uppercase;text-align:right;background:var(--gray-50);white-space:nowrap';
+  const stockTable = s => `${s.items.length ? `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th};text-align:left">Item</th><th style="${th}">Stock</th><th style="${th}">Rate</th><th style="${th}">Value</th></tr></thead><tbody>${s.items.map(i => `<tr><td style="${td};text-align:left;white-space:normal">${esc(i.name)} <span style="font-size:10.5px;color:var(--gray-400)">${esc(i.source)}</span></td><td style="${td}">${i.qty.toLocaleString('en-IN')} ${esc(i.uom)}</td><td style="${td}">${gpInr(i.rate)}</td><td style="${td};font-weight:700">${gpInr(i.value)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${s.noRate.length ? `<div style="margin-top:10px;padding:10px;border:1px solid var(--color-warning-border);border-radius:10px;background:var(--color-warning-bg, #fffbeb)">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;font-weight:700;color:var(--color-warning-text)">⚠️ ${s.noRate.length} items (${s.noRate.reduce((a, x) => a + x.qty, 0).toLocaleString('en-IN')} pcs) ki rate nahi — value me nahi gine. Rate (bina GST) daal ke Save karein — Gross Profit me bhi wahi lagegi.
+        <button id="ceSaveRatesBtn" class="btn btn-green btn-sm" onclick="ceSaveRates(this)" style="display:none;margin-left:auto"></button></div>
+      <table style="width:100%;border-collapse:collapse;margin-top:6px"><tbody>${s.noRate.map(i => `<tr><td style="${td};text-align:left;white-space:normal">${esc(i.name)}</td><td style="${td}">${i.qty.toLocaleString('en-IN')} ${esc(i.uom)}</td><td style="${td}"><input type="number" min="0" step="0.01" data-item="${esc(i.name)}" value="${esc(ceRateDraft[i.name] || '')}" oninput="ceRateEdit(this)" placeholder="rate ₹" style="width:92px;padding:5px 7px;border:1.5px solid var(--gray-200);border-radius:7px;font-size:12px;text-align:right;background:var(--surface);color:var(--gray-900)"/></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  const ledgerTable = l => l.length ? `<table style="width:100%;border-collapse:collapse"><tbody>${l.map(x => `<tr><td style="${td};text-align:left;white-space:normal">${esc(x.name)}${/for exp|of city/i.test(x.group) ? ` <span style="font-size:10.5px;color:var(--gray-400)">${esc(x.group)}</span>` : ''}</td><td style="${td};font-weight:700;color:${x.amount < 0 ? 'var(--color-danger)' : 'var(--gray-900)'}">${gpInr(Math.abs(x.amount))} ${x.amount < 0 ? 'Cr' : 'Dr'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Tally me koi balance nahi</div>';
+  const line = (k, sign, label, value, sub, body) => `<div style="border-top:1px solid var(--gray-100)">
+      <div onclick="ceToggle('${k}')" style="display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer">
+        <span style="width:22px;font-size:18px;font-weight:900;color:${sign === '−' ? 'var(--color-danger)' : 'var(--color-success-text)'}">${sign}</span>
+        <div style="flex:1"><div style="font-weight:800;color:var(--gray-900)">${label} <span style="font-size:11px;color:var(--color-primary)">${ceOpen === k ? '▾' : '▸'}</span></div><div style="font-size:11.5px;color:var(--gray-500)">${sub}</div></div>
+        <div style="font-size:18px;font-weight:900;color:${sign === '−' ? 'var(--color-danger)' : 'var(--gray-900)'}">${gpInr(value)}</div></div>
+      ${ceOpen === k ? `<div style="padding:0 16px 14px 48px;max-height:460px;overflow:auto">${body()}</div>` : ''}</div>`;
+  const banks = d.tally.bank.map(b => b.name).join(', ');
+  out.innerHTML = `<div style="margin-bottom:12px">${gpTabsHtml()}</div>
+    <div style="${card};overflow:hidden">
+      <div style="padding:14px 16px;font-size:13px;color:var(--gray-600)"><b style="color:var(--gray-900)">Capital Employed in Business</b> — aaj (${fmtDateDMY(d.asOf)}) tak. Tally balances: last sync ${d.syncedAt ? esc(new Date(d.syncedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })) : '—'}${d.groupsSynced ? '' : ' · ⚠️ Tally groups sync nahi hue'}. Line par click = detail.</div>
+      ${line('stock', '+', '📦 Value of Stock', t.stock, `IMS stock × cost rate (bina GST) · ${d.stock.finished.items.length} items${d.stock.finished.noRate.length ? ` · ⚠️ ${d.stock.finished.noRate.length} ki rate nahi` : ''}`, () => stockTable(d.stock.finished))}
+      ${line('spare', '+', '🔧 Value of Spares', t.spares, `Stock Report me 🔧 Spare wale items · ${d.stock.spare.items.length + d.stock.spare.noRate.length} items${d.stock.spare.noRate.length ? ` · ⚠️ ${d.stock.spare.noRate.length} ki rate nahi` : ''}`, () => stockTable(d.stock.spare))}
+      ${line('debtors', '+', '🏪 Debtors', t.debtors, `Tally Sundry Debtors · ${d.tally.debtors.length} parties (advance wale minus)`, () => ledgerTable(d.tally.debtors))}
+      ${line('bank', '+', '🏦 Bank Balances', t.bank, esc(banks || 'Tally Bank Accounts'), () => ledgerTable(d.tally.bank))}
+      ${line('cash', '+', '💵 Cash in Hand', t.cash, 'Tally Cash-in-Hand', () => ledgerTable(d.tally.cash))}
+      ${line('creditors', '−', '🏭 Creditors', t.creditors, `Tally Sundry Creditors — market ko dena hai · ${d.tally.creditors.length} parties (advance diya wale minus)`, () => ledgerTable(d.tally.creditors))}
+      <div style="display:flex;align-items:center;gap:10px;padding:16px;border-top:2px solid var(--gray-200);background:var(--color-primary-light)">
+        <span style="width:22px;font-size:18px;font-weight:900;color:var(--color-primary)">=</span>
+        <div style="flex:1;font-weight:900;color:var(--gray-900);font-size:15px">Capital Employed</div>
+        <div style="font-size:24px;font-weight:900;color:var(--color-primary)">${gpInr(t.capital)}</div></div>
+    </div>
+    <div style="font-size:11px;color:var(--gray-400);margin-top:8px">Stock rate = Gross Profit wali cost: typed rate (jab tak naya PO na aaye), warna latest PO Final Rate. Spares = Stock Report me 🔧 spare mark kiye items. Return on Capital Employed (ROCE) agla step hai.</div>`;
+}
+function exportCapitalEmployed() {
+  const d = ceData; if (!d) return;
+  const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const t = d.totals, rows = [['Head', 'Name', 'Qty', 'Rate', 'Amount']];
+  [['Value of Stock', d.stock.finished], ['Value of Spares', d.stock.spare]].forEach(([h, s]) => { s.items.forEach(i => rows.push([h, i.name, i.qty, i.rate, i.value])); s.noRate.forEach(i => rows.push([h, i.name + ' (rate nahi)', i.qty, '', 0])); });
+  [['Debtors', 'debtors'], ['Bank', 'bank'], ['Cash in Hand', 'cash'], ['Creditors', 'creditors']].forEach(([h, k]) => d.tally[k].forEach(x => rows.push([h, x.name, '', '', k === 'creditors' ? -x.amount : x.amount])));
+  rows.push([], ['Total', 'Stock', '', '', t.stock], ['Total', 'Spares', '', '', t.spares], ['Total', 'Debtors', '', '', t.debtors], ['Total', 'Bank', '', '', t.bank], ['Total', 'Cash in Hand', '', '', t.cash], ['Total', 'Creditors (minus)', '', '', t.creditors], ['Total', 'Capital Employed', '', '', t.capital]);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Capital_Employed_${d.asOf}.csv`; a.click();
+}
 // Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
 // Sundays have no expense (off). Dates = the page's From–To picker.
 let dnpSet = null;
@@ -31802,6 +31882,7 @@ async function loadGrossProfit() {
   if (gpView === 'np') return loadNetProfit();
   if (gpView === 'dnp') return loadDailyNp();
   const out = document.getElementById('gpResults');
+  if (gpView === 'ce') { if (ME && ME.role === 'admin') return loadCapitalEmployed(); gpView = 'product'; }
   out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
   const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
   if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
@@ -31823,7 +31904,7 @@ function gpPctPill(v) {
   const [bg, fg] = v >= 20 ? ['var(--color-success-bg)', 'var(--color-success-text)'] : v >= 10 ? ['var(--color-warning-bg)', 'var(--color-warning-text)'] : ['var(--color-danger-bg)', 'var(--color-danger-text)'];
   return `<span style="display:inline-block;min-width:54px;padding:3px 9px;border-radius:999px;background:${bg};color:${fg};font-weight:800;font-size:12px;text-align:center">${v}%</span>`;
 }
-function gpSetView(v) { gpView = v; gpShown = 60; gpOpenDealer = ''; if (v === 'salesman' || v === 'np' || v === 'dnp' || !gpData) loadGrossProfit(); else renderGrossProfit(); }
+function gpSetView(v) { gpView = v; gpShown = 60; gpOpenDealer = ''; if (v === 'salesman' || v === 'np' || v === 'dnp' || v === 'ce' || !gpData) loadGrossProfit(); else renderGrossProfit(); }
 function gpSearch(v) {
   gpQuery = v; gpShown = 60;
   clearTimeout(gpSearch._t);
@@ -31915,6 +31996,9 @@ function renderGrossProfit() {
         gpPct: gp == null || !g.costedSales ? null : Math.round(gp * 1000 / g.costedSales) / 10, partCost: g.anyCost && g.noCost, ...gpItrOf(g.variants) };
     });
     rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
+    // "Bina laagat wale" filter left on while every product now has a cost hid the whole list,
+    // and its toggle link only shows when something is uncosted (client video 2026-12-05) — so drop it.
+    if (gpOnlyNoCost && !d.products.some(p => p.costRate == null)) gpOnlyNoCost = false;
     const page = rows.slice(0, gpShown);
     table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
       <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
@@ -31930,7 +32014,7 @@ function renderGrossProfit() {
           <td style="${td};text-align:center">${gpPctPill(p.gpPct)}</td><td style="${td};color:var(--gray-600)">${p.stockEnd == null ? '—' : p.stockEnd.toLocaleString('en-IN')}</td><td style="${td};font-weight:700" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">${p.itr == null ? '—' : p.itr}</td></tr>${open ? p.variants.map(v => one(v, 0, true)).join('') : ''}`;
       }).join('')}</tbody></table>
       ${rows.length > gpShown ? `<div style="padding:12px;text-align:center"><button class="btn btn-outline" onclick="gpShown+=100;renderGrossProfit()">Show more (${rows.length - gpShown})</button></div>` : ''}`;
-    if (!rows.length) table = '<div class="empty">No products.</div>';
+    if (!rows.length) table = `<div class="empty">${q ? `"${esc(gpQuery)}" se koi product nahi mila. <a href="#" onclick="event.preventDefault();gpQuery='';renderGrossProfit()" style="font-weight:700">Search hatao</a>` : 'No products.'}</div>`;
   } else {
     const vendorView = gpView === 'vendor';
     const nameOf = p => vendorView ? p.vendor : p.party;
@@ -31987,6 +32071,7 @@ function renderGrossProfit() {
 function exportGrossProfit() {
   if (gpView === 'dnp') return exportDailyNp();
   if (gpView === 'salesman') return exportSalesmanPl();
+  if (gpView === 'ce') return exportCapitalEmployed();
   if (gpView === 'np') return exportNetProfit();
   if (!gpData) return;
   const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

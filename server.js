@@ -15719,7 +15719,7 @@ async function gpLoadData(start, end, opts = {}) {
   };
   // Stock items that have a cost (PO lots or a typed rate) — GP suggests one of these for a new O2D name with none.
   const costedCodes = [...new Set([...Object.keys(poCost).filter(k => poCost[k].qty > 0), ...Object.keys(manualByCode)])];
-  return { sales, poCost, costFor, stockName, firstBill, lastBill, linkBy, costedCodes };
+  return { sales, poCost, costFor, stockName, firstBill, lastBill, linkBy, costedCodes, manualByCode };
 }
 
 // ── Net Profit (client, 2026-10-12: "GP ke baad NP nikalna hai, office exp
@@ -16665,6 +16665,54 @@ app.put('/api/reports/daily-np-setting', requireAuth, requireAdmin, async (req, 
     const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS t");
     await setAppSetting(DAILY_NP_KEY, JSON.stringify({ monthly: Math.round(monthly), days: Math.round(days), updatedBy: req.session.name || '', updatedAt: now.t }));
     res.json({ success: true, ...(await dailyNpSetting()) });
+  } catch (err) { sendServerError(res, err); }
+});
+// 🏦 Capital Employed (client video 2026-12-05, step 1 of ROCE): stock value + spares value + debtors + bank balances
+// + cash in hand − creditors. Tally figures = LedgerBalances closing balance by the ledger's group (LedgerGroups).
+// Stock / spares = IMS current stock × cost rate of the item — the GP rate: a typed rate unless a newer PO came,
+// else the latest PO Final Rate (bina GST). Items with no rate are listed (value 0). Admin only — bank / cash balances.
+app.get('/api/reports/capital-employed', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const today = toIsoDate(new Date(Date.now() + 330 * 60000));
+    const [groups, balances, gp, [items]] = await Promise.all([
+      getLedgerGroups(), getLedgerBalancesByDealer(), gpLoadData(today, today),
+      withStockTable(() => db.query("SELECT item_code, description, current_stock, uom, category FROM ajanta_stock_items WHERE current_stock > 0"))
+    ]);
+    // Tally: net balance (Dr +, Cr −) per group
+    const tally = { debtors: [], creditors: [], bank: [], cash: [] };
+    let syncedAt = '';
+    Object.values(balances).forEach(b => {
+      const g = groups.map[b.name.toLowerCase()];
+      if (!g) return;
+      const amt = (Number(b.closingBalance) || 0) * (/^cr/i.test(b.drCr) ? -1 : 1);
+      if (!amt) return;
+      if (b.syncedAt > syncedAt) syncedAt = b.syncedAt;
+      const k = /^sundry debtor/i.test(g.group) ? 'debtors' : /^sundry creditor/i.test(g.group) ? 'creditors'
+        : /^bank accounts$/i.test(g.group) ? 'bank' : /^cash-in-hand$/i.test(g.group) ? 'cash' : '';
+      if (k) tally[k].push({ name: b.name, group: g.group, amount: Math.round(amt) });
+    });
+    Object.values(tally).forEach(l => l.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)));
+    const sum = l => l.reduce((a, x) => a + x.amount, 0);
+    // Stock value
+    const rateOf = code => {
+      const mk = gp.manualByCode[code], c = gp.poCost[code];
+      const poAfter = mk && c && c.qty > 0 && c.last.date && mk.upd && c.last.date > mk.upd;
+      if (mk && mk.rate > 0 && !poAfter) return { rate: mk.rate, source: 'Manual' };
+      if (c && c.qty > 0) return { rate: Math.round(c.last.rate * 100) / 100, source: c.last.po ? `PO ${c.last.po}` : 'PO' };
+      return null;
+    };
+    const stock = { finished: { value: 0, items: [], noRate: [] }, spare: { value: 0, items: [], noRate: [] } };
+    items.forEach(it => {
+      const s = stock[it.category === 'spare' ? 'spare' : 'finished'], qty = Number(it.current_stock) || 0, r = rateOf(it.item_code);
+      const row = { code: it.item_code, name: it.description, qty, uom: it.uom || '' };
+      if (!r) { s.noRate.push(row); return; }
+      row.rate = r.rate; row.source = r.source; row.value = Math.round(qty * r.rate);
+      s.value += row.value; s.items.push(row);
+    });
+    Object.values(stock).forEach(s => { s.items.sort((a, b) => b.value - a.value); s.noRate.sort((a, b) => b.qty - a.qty); s.value = Math.round(s.value); });
+    const t = { stock: stock.finished.value, spares: stock.spare.value, debtors: sum(tally.debtors), bank: sum(tally.bank), cash: sum(tally.cash), creditors: -sum(tally.creditors) };
+    t.capital = t.stock + t.spares + t.debtors + t.bank + t.cash - t.creditors;
+    res.json({ totals: t, stock, tally, syncedAt, groupsSynced: groups.found, asOf: today });
   } catch (err) { sendServerError(res, err); }
 });
 // GP → product with no cost: "🔗 ye wahi product hai" — costed like that stock item from now on.
