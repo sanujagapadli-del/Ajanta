@@ -666,7 +666,7 @@ function requireAdminOrPC(req, res, next) {
 // 'all-delegations' isn't a page either — sees every employee's delegation tasks (view + comment only).
 const RESTRICTABLE_PAGES = ['asmp', 'mis', 'users', 'records', 'service-fms', 'o2d-fms', 'o2d-new-order', 'price-catalogue', 'stock', 'purchase-fms', 'cheque-fms', 'replacement-fms', 'gross-profit', 'lead-fms', 'dealers', 'petty-cash', 'sales-schedule', 'sfms-pc-view', 'all-delegations', 'employees', 'checklist-master', 'ows', 'vendor-ledger', 'samples', 'meca', 'beat', 'scot', 'market-holidays', 'dealer-whatsapp', 'drip-marketing', 'collection', 'call-reports', 'tea', 'md-summary', 'delegate', 'mechanics', 'fms-flows', 'four-as', 'vendor-outstanding',
   // 2026-11-07 (client: "access page mai sare page nahi aa rahe"): pages that had only a fixed rule.
-  'onboarding', 'vendor-bin', 'rental', 'my-expense', 'pc-followup',
+  'onboarding', 'vendor-bin', 'rental', 'my-expense', 'pc-followup', 'hiring',
   // Payment Follow-up view only (client 2026-11-11: salesman Rohit / Girdhar / Krishna) — own parties, no actions.
   'collection-view',
   // Replacement FMS View — every open entry by its current step, read only (client 2026-11-14: Shalu).
@@ -20257,6 +20257,177 @@ app.delete('/api/delivery-partners/:id', requireAuth, async (req, res) => {
     console.log(`delivery partner ${req.params.id} deleted by user ${req.session.userId}`);
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
+});
+
+// ══════════════════════════════════════════════════════
+// 🧑‍💼 HIRING (client voice note 2026-12-07: a friend's "Recruiter FMS" app — "HR ka system hai, sahi hai to
+// lagu karenge"; user chose to build it inside the ERP). Openings (with where the job ad was posted) →
+// candidates → call / shortlist / interview rounds → select (final CTC, joining date) → joined. Every update
+// is a row in hiring_events (history). Access: admin or the 'hiring' page grant. Resume = Drive file, served
+// only through the access-checked route below.
+// ══════════════════════════════════════════════════════
+const HIRING_STAGES = ['new', 'called', 'shortlisted', 'interview', 'selected', 'joined', 'hold', 'rejected', 'not_interested'];
+let _hiringOk = false;
+async function hiringTables() {
+  if (_hiringOk) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS hiring_openings (id INT AUTO_INCREMENT PRIMARY KEY, position VARCHAR(150) NOT NULL,
+    department VARCHAR(100), positions_count INT NOT NULL DEFAULT 1, location VARCHAR(150), salary_range VARCHAR(100), requirements VARCHAR(1000),
+    platforms VARCHAR(500), status VARCHAR(20) NOT NULL DEFAULT 'open', created_by INT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME, closed_at DATETIME) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`CREATE TABLE IF NOT EXISTS hiring_candidates (id INT AUTO_INCREMENT PRIMARY KEY, opening_id INT, position VARCHAR(150),
+    name VARCHAR(150) NOT NULL, mobile VARCHAR(20) NOT NULL, email VARCHAR(150), city VARCHAR(100), source VARCHAR(100), reference VARCHAR(150),
+    experience VARCHAR(50), current_ctc VARCHAR(50), expected_ctc VARCHAR(50), notice_period VARCHAR(50), notes VARCHAR(1000),
+    resume_file_id VARCHAR(100), resume_name VARCHAR(150), resume_mime VARCHAR(100),
+    stage VARCHAR(20) NOT NULL DEFAULT 'new', next_followup DATE, final_ctc VARCHAR(50), joining_date DATE, last_remark VARCHAR(1000),
+    created_by INT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME,
+    INDEX idx_mobile (mobile), INDEX idx_stage (stage), INDEX idx_opening (opening_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`CREATE TABLE IF NOT EXISTS hiring_events (id INT AUTO_INCREMENT PRIMARY KEY, candidate_id INT NOT NULL, stage VARCHAR(20),
+    remark VARCHAR(1000), next_followup DATE, round VARCHAR(20), interview_at DATETIME, interviewer VARCHAR(150), result VARCHAR(30), rating TINYINT,
+    created_by INT, created_by_name VARCHAR(150), created_at DATETIME DEFAULT CURRENT_TIMESTAMP, INDEX idx_cand (candidate_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  _hiringOk = true;
+}
+const hiringAllowed = req => req.session.role === 'admin' || hasPageGrant(req, 'hiring');
+const hStr = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+const hDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+app.get('/api/hiring', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const [[openings], [cands], [[t]]] = await Promise.all([
+      db.query('SELECT * FROM hiring_openings ORDER BY status=\'open\' DESC, id DESC'),
+      db.query(`SELECT c.*, DATE_FORMAT(c.next_followup,'%Y-%m-%d') AS nf, DATE_FORMAT(c.joining_date,'%Y-%m-%d') AS jd,
+        DATE_FORMAT(c.created_at,'%Y-%m-%d %H:%i') AS ca, DATE_FORMAT(c.updated_at,'%Y-%m-%d %H:%i') AS ua, u.name AS by_name
+        FROM hiring_candidates c LEFT JOIN users u ON u.id=c.created_by ORDER BY COALESCE(c.updated_at, c.created_at) DESC`),
+      db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today")
+    ]);
+    res.json({
+      today: t.today,
+      openings: openings.map(o => ({ id: o.id, position: o.position, department: o.department || '', count: o.positions_count, location: o.location || '',
+        salary: o.salary_range || '', requirements: o.requirements || '', platforms: o.platforms ? o.platforms.split('|').filter(Boolean) : [], status: o.status,
+        createdAt: o.created_at ? String(o.created_at).slice(0, 10) : '' })),
+      candidates: cands.map(c => ({ id: c.id, openingId: c.opening_id || null, position: c.position || '', name: c.name, mobile: c.mobile, email: c.email || '',
+        city: c.city || '', source: c.source || '', reference: c.reference || '', experience: c.experience || '', currentCtc: c.current_ctc || '',
+        expectedCtc: c.expected_ctc || '', noticePeriod: c.notice_period || '', notes: c.notes || '', hasResume: !!c.resume_file_id, resumeName: c.resume_name || '',
+        stage: c.stage, nextFollowup: c.nf || '', finalCtc: c.final_ctc || '', joiningDate: c.jd || '', lastRemark: c.last_remark || '',
+        createdAt: c.ca || '', updatedAt: c.ua || '', by: c.by_name || '' }))
+    });
+  } catch (err) { sendServerError(res, err); }
+});
+app.post('/api/hiring/openings', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const b = req.body || {};
+    const position = hStr(b.position, 150);
+    if (!position) return res.status(400).json({ error: 'Position / post ka naam likhein' });
+    const count = Math.max(1, Math.min(999, parseInt(b.count, 10) || 1));
+    const platforms = (Array.isArray(b.platforms) ? b.platforms : []).map(p => hStr(p, 40).replace(/\|/g, '')).filter(Boolean).slice(0, 25).join('|');
+    const vals = [position, hStr(b.department, 100) || null, count, hStr(b.location, 150) || null, hStr(b.salary, 100) || null, hStr(b.requirements, 1000) || null, platforms || null,
+      b.status === 'closed' ? 'closed' : 'open'];
+    let id = Number(b.id) || 0;
+    if (id) await db.query("UPDATE hiring_openings SET position=?, department=?, positions_count=?, location=?, salary_range=?, requirements=?, platforms=?, status=?, updated_at=NOW(), closed_at=IF(?='closed', COALESCE(closed_at, NOW()), NULL) WHERE id=?", [...vals, vals[7], id]);
+    else id = (await db.query('INSERT INTO hiring_openings (position, department, positions_count, location, salary_range, requirements, platforms, status, created_by) VALUES (?,?,?,?,?,?,?,?,?)', [...vals, req.session.userId]))[0].insertId;
+    res.json({ success: true, id });
+  } catch (err) { sendServerError(res, err); }
+});
+// Add / edit a candidate's details (not the stage — that goes through /update so it is logged).
+app.post('/api/hiring/candidates', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const b = req.body || {};
+    const name = hStr(b.name, 150), mobile = sfmsNormalizeMobile(hStr(b.mobile, 20));
+    if (!name) return res.status(400).json({ error: 'Candidate ka naam likhein' });
+    if (!mobile) return res.status(400).json({ error: 'Sahi 10 digit mobile number likhein' });
+    let id = Number(b.id) || 0;
+    // Same mobile already in the list → say who (friend app's "duplicates" check), unless confirmed.
+    if (!b.confirmDuplicate) {
+      const [[dup]] = await db.query('SELECT id, name, position, stage FROM hiring_candidates WHERE mobile=? AND id<>? LIMIT 1', [mobile, id]);
+      if (dup) return res.status(409).json({ duplicate: true, error: `Ye mobile pehle se hai: ${dup.name}${dup.position ? ` (${dup.position})` : ''} — stage: ${dup.stage}` });
+    }
+    let position = hStr(b.position, 150), openingId = Number(b.openingId) || null;
+    if (openingId) {
+      const [[o]] = await db.query('SELECT position FROM hiring_openings WHERE id=?', [openingId]);
+      if (!o) openingId = null; else if (!position) position = o.position;
+    }
+    const vals = [openingId, position || null, name, mobile, hStr(b.email, 150) || null, hStr(b.city, 100) || null, hStr(b.source, 100) || null, hStr(b.reference, 150) || null,
+      hStr(b.experience, 50) || null, hStr(b.currentCtc, 50) || null, hStr(b.expectedCtc, 50) || null, hStr(b.noticePeriod, 50) || null, hStr(b.notes, 1000) || null];
+    if (id) {
+      const [r] = await db.query('UPDATE hiring_candidates SET opening_id=?, position=?, name=?, mobile=?, email=?, city=?, source=?, reference=?, experience=?, current_ctc=?, expected_ctc=?, notice_period=?, notes=?, updated_at=NOW() WHERE id=?', [...vals, id]);
+      if (!r.affectedRows) return res.status(404).json({ error: 'Candidate nahi mila' });
+    } else {
+      id = (await db.query("INSERT INTO hiring_candidates (opening_id, position, name, mobile, email, city, source, reference, experience, current_ctc, expected_ctc, notice_period, notes, stage, next_followup, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'new',CURDATE(),?)", [...vals, req.session.userId]))[0].insertId;
+      await db.query("INSERT INTO hiring_events (candidate_id, stage, remark, created_by, created_by_name) VALUES (?, 'new', 'Candidate add kiya', ?, ?)", [id, req.session.userId, req.session.name || '']);
+    }
+    // Resume (optional) — PDF / Word / photo, max 3 MB, into the Drive folder; only served through /resume below.
+    const m = /^data:([^;,]*)(;[^,]*)?;base64,(.+)$/.exec(b.resume || '');
+    if (m) {
+      const buf = Buffer.from(m[3], 'base64');
+      if (buf.length > TASK_FILE_MAX_BYTES) return res.status(400).json({ error: 'Details save ho gayi, par resume 3 MB se bada hai — chhota file lagayein', id });
+      const fname = String(b.resumeName || 'resume').replace(/[^\w.\- ]+/g, '_').slice(0, 120);
+      const url = await uploadBufferToDrive(buf, `hiring-${id}-${Date.now()}-${fname}`, m[1] || 'application/octet-stream');
+      await db.query('UPDATE hiring_candidates SET resume_file_id=?, resume_name=?, resume_mime=? WHERE id=?', [url.split('/api/drive-file/')[1], fname, m[1] || '', id]);
+    }
+    res.json({ success: true, id });
+  } catch (err) { sendServerError(res, err); }
+});
+// Stage / remark / follow-up / interview update — one history row each time.
+app.post('/api/hiring/candidates/:id/update', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const id = Number(req.params.id), b = req.body || {};
+    const [[c]] = await db.query('SELECT id, stage FROM hiring_candidates WHERE id=?', [id]);
+    if (!c) return res.status(404).json({ error: 'Candidate nahi mila' });
+    const stage = HIRING_STAGES.includes(b.stage) ? b.stage : c.stage;
+    const remark = hStr(b.remark, 1000), next = hDate(b.nextFollowup);
+    const closed = ['joined', 'rejected', 'not_interested'].includes(stage);
+    if (!remark) return res.status(400).json({ error: 'Remark likhein — kya baat hui' });
+    if (!closed && !next) return res.status(400).json({ error: 'Agla follow-up kab — date chunein' });
+    let round = null, at = null, interviewer = null, result = null, rating = null;
+    if (stage === 'interview') {
+      round = hStr(b.round, 20) || 'R1';
+      at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(b.interviewAt || '')) ? String(b.interviewAt).replace('T', ' ') + ':00' : null;
+      if (!at) return res.status(400).json({ error: 'Interview ki date aur time chunein' });
+      interviewer = hStr(b.interviewer, 150) || null;
+      result = ['pending', 'pass', 'fail', 'no_show'].includes(b.result) ? b.result : 'pending';
+      rating = b.rating ? Math.max(1, Math.min(5, parseInt(b.rating, 10) || 0)) || null : null;
+    }
+    const finalCtc = hStr(b.finalCtc, 50) || null, joining = hDate(b.joiningDate);
+    if ((stage === 'selected' || stage === 'joined') && !joining) return res.status(400).json({ error: 'Joining date chunein' });
+    await db.query('INSERT INTO hiring_events (candidate_id, stage, remark, next_followup, round, interview_at, interviewer, result, rating, created_by, created_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      [id, stage, remark, closed ? null : next, round, at, interviewer, result, rating, req.session.userId, req.session.name || '']);
+    await db.query(`UPDATE hiring_candidates SET stage=?, last_remark=?, next_followup=?, final_ctc=COALESCE(?, final_ctc), joining_date=COALESCE(?, joining_date), updated_at=NOW() WHERE id=?`,
+      [stage, remark, closed ? null : next, finalCtc, joining, id]);
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
+app.get('/api/hiring/candidates/:id/events', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const [rows] = await db.query(`SELECT id, stage, remark, DATE_FORMAT(next_followup,'%Y-%m-%d') AS nf, round, DATE_FORMAT(interview_at,'%Y-%m-%d %H:%i') AS ia, interviewer, result, rating,
+      created_by_name, DATE_FORMAT(created_at,'%Y-%m-%d %H:%i') AS at FROM hiring_events WHERE candidate_id=? ORDER BY id DESC`, [Number(req.params.id)]);
+    res.json({ events: rows.map(e => ({ stage: e.stage, remark: e.remark || '', nextFollowup: e.nf || '', round: e.round || '', interviewAt: e.ia || '', interviewer: e.interviewer || '',
+      result: e.result || '', rating: e.rating || null, by: e.created_by_name || '', at: e.at })) });
+  } catch (err) { sendServerError(res, err); }
+});
+app.get('/api/hiring/candidates/:id/resume', requireAuth, async (req, res) => {
+  try {
+    if (!(await hiringAllowed(req))) return res.status(403).json({ error: 'Hiring page ka access nahi hai' });
+    await hiringTables();
+    const [[c]] = await db.query('SELECT resume_file_id, resume_name, resume_mime FROM hiring_candidates WHERE id=?', [Number(req.params.id)]);
+    if (!c || !c.resume_file_id) return res.status(404).json({ error: 'Resume nahi hai' });
+    const drive = await getDriveClient();
+    const resp = await drive.files.get({ fileId: c.resume_file_id, alt: 'media', supportsAllDrives: true }, { responseType: 'stream' });
+    res.setHeader('Content-Type', c.resume_mime || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', `inline; filename="${String(c.resume_name || 'resume').replace(/"/g, '')}"`);
+    resp.data.pipe(res);
+  } catch (err) {
+    if (err.code === 404) return res.status(404).json({ error: 'File not found' });
+    sendServerError(res, err);
+  }
 });
 
 // ══════════════════════════════════════════════════════

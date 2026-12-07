@@ -1467,6 +1467,10 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" stroke-width="2"/><circle cx="9" cy="10" r="2.5" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M5.5 16.5c.6-1.6 1.9-2.5 3.5-2.5s2.9.9 3.5 2.5M14 9h4M14 13h4"/></svg>
         <span class="nav-label-text">Employees</span>
       </div>
+      <div class="nav-item" id="nav-hiring" style="display:none" onclick="navigate('hiring',this)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.5" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M3.5 20c.8-3.4 3.3-5.5 6.5-5.5 1.4 0 2.6.4 3.6 1.1M17 14v6M14 17h6"/></svg>
+        <span class="nav-label-text">Hiring</span>
+      </div>
       <div class="nav-item" id="nav-users" style="display:none" onclick="navigate('users',this)">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
         <span class="nav-label-text">Users</span>
@@ -2772,6 +2776,17 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
       
     </div>
     <div id="mhWrap"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>
+  </div>
+
+  <div id="page-hiring" class="page">
+    <div style="background:var(--surface);border-radius:16px;border:1px solid var(--gray-200);box-shadow:0 2px 12px rgba(1,80,170,.05);padding:16px 18px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="font-size:19px;font-weight:900;color:var(--gray-900);margin-right:auto">🧑‍💼 Hiring <span style="font-size:12px;font-weight:600;color:var(--gray-500)">— openings, candidates, interview, joining</span></div>
+        <input id="hrSearch" placeholder="🔍 Naam / mobile / post / city…" oninput="renderHiring()" style="padding:9px 12px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px;min-width:200px"/>
+        <button class="btn btn-outline" onclick="openHrOpening(0)">＋ Opening</button><button class="btn btn-primary" onclick="openHrCandidate(0)">＋ Candidate</button>
+      </div>
+    </div>
+    <div id="hrWrap"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>
   </div>
 
   <div id="page-delivery-partners" class="page">
@@ -5179,6 +5194,7 @@ async function init() {
     if (canSee('sales-schedule')) document.getElementById('nav-sales-schedule').style.display = 'flex';
     if (canSee('users')) document.getElementById('nav-users').style.display = 'flex';
     if (canSee('employees')) document.getElementById('nav-employees').style.display = 'flex';
+    if (canSee('hiring')) document.getElementById('nav-hiring').style.display = 'flex';
     if (canSee('service-fms')) document.getElementById('nav-service-fms').style.display = 'flex';
     if (canSee('o2d-fms')) document.getElementById('nav-o2d-fms').style.display = 'flex';
     if (canSee('o2d-fms')) document.getElementById('nav-delivery-partners').style.display = 'flex';
@@ -5216,7 +5232,7 @@ async function init() {
     const savedPage = hashPage || localStorage.getItem('lastPage');
     const savedNavEl = savedPage ? (document.getElementById('nav-' + savedPage)
       || document.querySelector(`#sidebar .nav-item[onclick*="navigate('${savedPage}'"]`)) : null;
-    const savedPageBlocked = ME.role !== 'admin' && ((['mis','users','employees','records','service-fms','o2d-fms','purchase-fms','cheque-fms','replacement-fms','lead-fms','gross-profit','price-catalogue','stock'].includes(savedPage) && !MY_PAGES.has(savedPage))
+    const savedPageBlocked = ME.role !== 'admin' && ((['mis','users','employees','hiring','records','service-fms','o2d-fms','purchase-fms','cheque-fms','replacement-fms','lead-fms','gross-profit','price-catalogue','stock'].includes(savedPage) && !MY_PAGES.has(savedPage))
       || (savedPage === 'dealers' && !MY_PAGES.has('dealers')));
     const savedPageExists = savedPage && (ATTN_SUB_PAGES.includes(savedPage) || savedPage === 'net-profit' || document.getElementById('page-' + savedPage))
       && !(['petty-cash', 'sales-schedule', 'checklist-master', 'ows', 'vendor-ledger', 'samples', 'meca', 'beat', 'scot', 'market-holidays', 'dealer-whatsapp', 'drip-marketing', 'collection', 'call-reports', 'tea', 'md-summary', 'mechanics', 'fms-flows', 'pc-followup', 'four-as', 'vendor-outstanding', 'asmp'].includes(savedPage) && ME.role !== 'admin' && !MY_PAGES.has(savedPage));
@@ -5463,7 +5479,7 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {asmp:'ASMP','training-videos':'Training Videos',beat:'Beat','my-expense':'My Expense',rental:'Rental','dropdown-master':'Dropdown Master',sahayak:'Ajanta Sahayak',dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',attendance:'Attendance',leave:'Leave',km:'Kilometer',tour:'Tour Expense',dealers:'Dealer Master',onboarding:'Dealer Onboarding',users:'Users',employees:'Employees',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',records:'Employee Records','service-fms':'Service FMS','o2d-fms':'O2D FMS','purchase-fms':'Purchase FMS','cheque-fms':'Collection FMS','replacement-fms':'Replacement FMS','lead-fms':'Lead FMS','gross-profit':'Gross Profit','petty-cash':'Petty Cash','net-profit':'Net Profit','sales-schedule':'Sales Schedule','price-catalogue':'Price List & Catalogue',stock:'Stock','checklist-master':'Checklist Master',ows:'OWS — Weekly Sales','vendor-ledger':'Vendor Replacement Ledger',samples:'Samples','market-holidays':'Market Holidays',mechanics:'Bahar ke Mechanics','delivery-partners':'Delivery Partners','dealer-whatsapp':'Dealer WhatsApp','drip-marketing':'Drip Marketing',collection:'Payment Follow-up','call-reports':'Call Reports',tea:'Tea Register',meca:'MECA',scot:'SCOT','md-summary':'MD Summary','fms-flows':'FMS Workflows','pc-followup':'PC Follow-up','vendor-bin':'Vendor Bin','four-as':'5AS — Bank allocation','vendor-outstanding':'Vendor Outstanding'};
+const pageTitles = {hiring:'Hiring',asmp:'ASMP','training-videos':'Training Videos',beat:'Beat','my-expense':'My Expense',rental:'Rental','dropdown-master':'Dropdown Master',sahayak:'Ajanta Sahayak',dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',attendance:'Attendance',leave:'Leave',km:'Kilometer',tour:'Tour Expense',dealers:'Dealer Master',onboarding:'Dealer Onboarding',users:'Users',employees:'Employees',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',records:'Employee Records','service-fms':'Service FMS','o2d-fms':'O2D FMS','purchase-fms':'Purchase FMS','cheque-fms':'Collection FMS','replacement-fms':'Replacement FMS','lead-fms':'Lead FMS','gross-profit':'Gross Profit','petty-cash':'Petty Cash','net-profit':'Net Profit','sales-schedule':'Sales Schedule','price-catalogue':'Price List & Catalogue',stock:'Stock','checklist-master':'Checklist Master',ows:'OWS — Weekly Sales','vendor-ledger':'Vendor Replacement Ledger',samples:'Samples','market-holidays':'Market Holidays',mechanics:'Bahar ke Mechanics','delivery-partners':'Delivery Partners','dealer-whatsapp':'Dealer WhatsApp','drip-marketing':'Drip Marketing',collection:'Payment Follow-up','call-reports':'Call Reports',tea:'Tea Register',meca:'MECA',scot:'SCOT','md-summary':'MD Summary','fms-flows':'FMS Workflows','pc-followup':'PC Follow-up','vendor-bin':'Vendor Bin','four-as':'5AS — Bank allocation','vendor-outstanding':'Vendor Outstanding'};
 
 function toggleMobileSidebar() {
   document.getElementById('sidebar').classList.toggle('mobile-open');
@@ -5507,7 +5523,7 @@ function appReloadIfStale(page) {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAppVersion(); });
 function navigate(page, el) {
   if (page === 'net-profit') { gpView = 'np'; page = 'gross-profit'; } // old saved page: Net Profit is a Gross Profit tab now
-  const noAccess = ME && ME.role !== 'admin' && ((['mis','users','employees','records','service-fms','o2d-fms','purchase-fms','cheque-fms','replacement-fms','lead-fms','gross-profit','price-catalogue','stock'].includes(page) && !MY_PAGES.has(page))
+  const noAccess = ME && ME.role !== 'admin' && ((['mis','users','employees','hiring','records','service-fms','o2d-fms','purchase-fms','cheque-fms','replacement-fms','lead-fms','gross-profit','price-catalogue','stock'].includes(page) && !MY_PAGES.has(page))
     || (page === 'dealers' && !MY_PAGES.has('dealers')));
   if (page === 'delivery-partners' && ME && ME.role !== 'admin' && !MY_PAGES.has('o2d-fms')) { showToast("You don't have access to this page", 'error'); return; }
   if (page === 'onboarding' && ME && ME.role !== 'admin' && !MY_PAGES.has('dealers') && !MY_PAGES.has('lead-fms')) { showToast("You don't have access to this page", 'error'); return; }
@@ -5578,6 +5594,7 @@ function navigate(page, el) {
   if (page==='scot') { document.getElementById('scotMonth').value = ''; scotDate = null; loadScot(); }
   if (page==='sales-schedule') loadSalesSchedule();
   if (page==='employees') loadEmployeesPage();
+  if (page==='hiring') loadHiring();
   if (page==='price-catalogue') loadPriceCataloguePage();
   if (page==='training-videos') loadCatVideos();
   if (page==='stock') loadStockPage();
@@ -7688,6 +7705,7 @@ const PAGE_ACCESS_GROUPS = [
     { key: 'all-delegations', label: 'All Delegations (view everyone)' },
     { key: 'tour', label: 'Tour Expense (salesman / Vishal-Ajay — auto)', auto: true },
     { key: 'employees', label: 'Employees (details, documents)' },
+    { key: 'hiring', label: 'Hiring (openings, candidates, interview, joining)' },
     { key: 'users', label: 'Users' },
     { key: 'records', label: 'Records' },
     { key: 'my-expense', label: 'My Expense (apna personal kharcha — har koi sirf apna dekhe)' },
@@ -28673,6 +28691,194 @@ async function noonMark(userId, status, btn) {
 }
 
 // ── 🛺 Delivery Partners (client list 2026-11-18 #4): rickshaw / delivery partner list under O2D —
+// ── 🧑‍💼 Hiring (client 2026-12-07 — the friend's "Recruiter FMS" flow, built inside the ERP): Openings (+ where the
+// job ad was posted) → Candidates → Call / Shortlist / Interview (R1/R2/R3) → Select (final CTC + joining date) → Joined.
+// Every update = remark + next follow-up date (history kept); "📅 Aaj ke follow-up" lists what is due.
+const HR_STAGES = [
+  { k: 'new', l: '🆕 Naya', c: '#64748b' }, { k: 'called', l: '📞 Call hui', c: '#0369a1' }, { k: 'shortlisted', l: '⭐ Shortlist', c: '#7c3aed' },
+  { k: 'interview', l: '🗓 Interview', c: '#b45309' }, { k: 'selected', l: '🎉 Select / Offer', c: '#047857' }, { k: 'joined', l: '✅ Joined', c: '#15803d' },
+  { k: 'hold', l: '⏸ Hold', c: '#6b7280' }, { k: 'rejected', l: '❌ Reject', c: '#b91c1c' }, { k: 'not_interested', l: '🙅 Mana kiya', c: '#9f1239' }];
+const HR_CLOSED = ['joined', 'rejected', 'not_interested'];
+const HR_PLATFORMS = ['Naukri', 'Apna', 'Indeed', 'WorkIndia', 'LinkedIn', 'Job Hai', 'Foundit', 'Shine', 'Internshala', 'Facebook', 'Instagram', 'WhatsApp Group', 'Newspaper', 'Consultancy', 'Employee Referral', 'College / Campus', 'Walk-in'];
+let hrData = null, hrTab = 'followup', hrStage = '', hrOpening = 0;
+const hrStageOf = k => HR_STAGES.find(s => s.k === k) || HR_STAGES[0];
+const hrPill = k => { const s = hrStageOf(k); return `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap;color:${s.c};background:${s.c}14;border:1px solid ${s.c}40">${s.l}</span>`; };
+const hrMob = m => String(m || '').replace(/\D/g, '').slice(-10);
+async function loadHiring() {
+  const r = await api('/api/hiring');
+  if (!r || r.error) { document.getElementById('hrWrap').innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  hrData = r;
+  renderHiring();
+}
+function hrSetTab(t, stage, opening) { hrTab = t; hrStage = stage || ''; hrOpening = opening || 0; renderHiring(); }
+function renderHiring() {
+  const d = hrData, wrap = document.getElementById('hrWrap');
+  if (!d || !wrap) return;
+  const q = (document.getElementById('hrSearch').value || '').trim().toLowerCase();
+  const match = c => !q || `${c.name} ${c.mobile} ${c.position} ${c.city} ${c.source} ${c.reference}`.toLowerCase().includes(q);
+  const active = d.candidates.filter(c => !HR_CLOSED.includes(c.stage));
+  const due = active.filter(c => c.nextFollowup && c.nextFollowup <= d.today);
+  const joined = d.candidates.filter(c => c.stage === 'joined'), closedOut = d.candidates.filter(c => c.stage === 'rejected' || c.stage === 'not_interested');
+  const openOpenings = d.openings.filter(o => o.status === 'open');
+  const tab = (k, label) => `<div class="tab ${hrTab === k ? 'active' : ''}" onclick="hrSetTab('${k}')">${label}</div>`;
+  let body = '';
+  const tel = m => { const t = hrMob(m); return t ? `<a href="tel:${t}" onclick="event.stopPropagation()">📞 ${t}</a> <a href="https://wa.me/91${t}" target="_blank" onclick="event.stopPropagation()" title="WhatsApp">💬</a>` : ''; };
+  const table = (list, empty) => list.length ? `<div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden"><div class="table-wrap"><table style="font-size:12.5px">
+      <thead><tr><th>Candidate</th><th>Post</th><th>Source</th><th>Stage</th><th>Agla follow-up</th><th>Aakhri baat</th></tr></thead><tbody>
+      ${list.map(c => `<tr style="cursor:pointer" onclick="openHrDetail(${c.id})"><td><b>${esc(c.name)}</b><div style="font-size:11.5px;white-space:nowrap">${tel(c.mobile)}</div></td>
+        <td>${esc(c.position || '—')}${c.city ? `<div style="font-size:11px;color:var(--gray-500)">${esc(c.city)}</div>` : ''}</td><td>${esc(c.source || '—')}</td>
+        <td>${hrPill(c.stage)}${c.stage === 'selected' || c.stage === 'joined' ? `<div style="font-size:11px;color:var(--gray-600);margin-top:2px">Joining ${c.joiningDate ? fmtDateDMY(c.joiningDate) : '—'}${c.finalCtc ? ` · ₹${esc(c.finalCtc)}` : ''}</div>` : ''}</td>
+        <td style="white-space:nowrap;font-weight:700;color:${c.nextFollowup && c.nextFollowup < d.today ? 'var(--color-danger)' : c.nextFollowup === d.today ? 'var(--color-warning-text)' : 'var(--gray-700)'}">${c.nextFollowup ? fmtDateDMY(c.nextFollowup) + (c.nextFollowup < d.today ? ' ⚠️' : c.nextFollowup === d.today ? ' (aaj)' : '') : '—'}</td>
+        <td style="font-size:12px;color:var(--gray-600);max-width:280px;white-space:normal">${esc(c.lastRemark || '—')}</td></tr>`).join('')}
+      </tbody></table></div><div style="padding:8px 14px;font-size:11.5px;color:var(--gray-500)">${list.length} candidates · row par click = detail / update</div></div>`
+    : `<div class="empty">${empty}</div>`;
+  if (hrTab === 'followup') {
+    body = table(due.filter(match).sort((a, b) => a.nextFollowup.localeCompare(b.nextFollowup)), 'Aaj koi follow-up baaki nahi 👍');
+  } else if (hrTab === 'cands') {
+    const base = active.filter(c => !hrOpening || c.openingId === hrOpening);
+    const counts = {}; base.forEach(c => { counts[c.stage] = (counts[c.stage] || 0) + 1; });
+    const chip = (k, label, n) => `<button class="btn btn-sm ${hrStage === k ? 'btn-primary' : 'btn-outline'}" onclick="hrStage='${k}';renderHiring()">${label} (${n})</button>`;
+    const op = hrOpening && d.openings.find(o => o.id === hrOpening);
+    body = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">${chip('', 'Sab', base.length)}${HR_STAGES.filter(s => !HR_CLOSED.includes(s.k)).map(s => chip(s.k, s.l, counts[s.k] || 0)).join('')}
+      <select onchange="hrOpening=Number(this.value);renderHiring()" style="margin-left:auto;padding:7px 9px;border:1.5px solid var(--gray-200);border-radius:9px;font-size:12.5px"><option value="0">Sab posts</option>${d.openings.map(o => `<option value="${o.id}" ${o.id === hrOpening ? 'selected' : ''}>${esc(o.position)}${o.status === 'open' ? '' : ' (band)'}</option>`).join('')}</select></div>
+      ${op ? `<div style="font-size:12.5px;color:var(--gray-600);margin-bottom:8px">Post: <b>${esc(op.position)}</b> — ${op.count} log chahiye</div>` : ''}
+      ${table(base.filter(c => (!hrStage || c.stage === hrStage) && match(c)), 'Is filter me koi candidate nahi — "＋ Candidate" se jodein')}`;
+  } else if (hrTab === 'openings') {
+    body = d.openings.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">${d.openings.filter(o => !q || `${o.position} ${o.department} ${o.location}`.toLowerCase().includes(q)).map(o => {
+      const cs = d.candidates.filter(c => c.openingId === o.id), n = k => cs.filter(c => c.stage === k).length;
+      const inProcess = cs.filter(c => !HR_CLOSED.includes(c.stage)).length;
+      return `<div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:14px;${o.status === 'open' ? '' : 'opacity:.6'}">
+        <div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1"><div style="font-weight:900;font-size:15px;color:var(--gray-900)">${esc(o.position)}${o.status === 'open' ? '' : ' <span class="status-badge">Band</span>'}</div>
+          <div style="font-size:12px;color:var(--gray-500)">${[o.department, o.location, o.salary ? '₹ ' + o.salary : ''].filter(Boolean).map(esc).join(' · ') || '—'}</div></div>
+          <div style="text-align:right"><div style="font-size:20px;font-weight:900;color:var(--color-primary)">${n('joined')}/${o.count}</div><div style="font-size:10.5px;color:var(--gray-500)">joined / chahiye</div></div></div>
+        <div style="display:flex;gap:10px;font-size:12px;margin:8px 0;color:var(--gray-700)"><span>👥 ${cs.length} aaye</span><span>⏳ ${inProcess} process me</span><span>🗓 ${n('interview')}</span><span>🎉 ${n('selected')}</span></div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px">${o.platforms.length ? o.platforms.map(p => `<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:var(--gray-100);color:var(--gray-700)">📢 ${esc(p)}</span>`).join('') : '<span style="font-size:11.5px;color:var(--color-warning-text)">⚠️ Ad kahin post nahi — ✏️ me tick karein</span>'}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="hrSetTab('cands','',${o.id})">👥 Candidates</button><button class="btn btn-sm btn-outline" onclick="openHrCandidate(0,${o.id})">＋ Candidate</button><button class="btn btn-sm btn-outline" onclick="openHrOpening(${o.id})">✏️</button></div></div>`;
+    }).join('')}</div>` : `<div class="empty">Abhi koi opening nahi — "＋ Opening" se post banayein (kaunsi post, kitne log, kahan ad dala)</div>`;
+  } else if (hrTab === 'joined') {
+    body = `<div style="font-size:12.5px;color:var(--gray-600);margin-bottom:8px">Join hone ke baad: Users me login banayein, phir 👥 Employees me poori details / documents bharein.</div>` + table(joined.filter(match), 'Abhi koi joined nahi');
+  } else {
+    body = table(closedOut.filter(match), 'Koi reject / mana kiya hua candidate nahi');
+  }
+  wrap.innerHTML = `<div class="tab-group" style="margin-bottom:12px">${tab('followup', `📅 Aaj ke follow-up (${due.length})`)}${tab('cands', `👥 Candidates (${active.length})`)}${tab('openings', `📌 Openings (${openOpenings.length})`)}${tab('joined', `✅ Joined (${joined.length})`)}${tab('closed', `🗂 Reject / Mana (${closedOut.length})`)}</div>${body}`;
+}
+function openHrOpening(id) {
+  const o = id ? hrData.openings.find(x => x.id === id) : null;
+  const L = t => `<label style="font-size:12px;font-weight:600">${t}</label>`;
+  const plats = HR_PLATFORMS.concat(o ? o.platforms.filter(p => !HR_PLATFORMS.includes(p)) : []);
+  vrlModal('hrOpModal', `${scotModalHead('hrOpModal', o ? '✏️ Opening' : '＋ Opening (nayi post)')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div>${L('Post / position *')}<input id="hoPos" value="${esc(o ? o.position : '')}" placeholder="Jaise Salesman, Accountant" style="${VRL_IN}"/></div>
+      <div>${L('Kitne log chahiye *')}<input id="hoCount" type="number" min="1" value="${o ? o.count : 1}" style="${VRL_IN}"/></div>
+      <div>${L('Department')}<input id="hoDept" value="${esc(o ? o.department : '')}" placeholder="Sales / Accounts / Store…" style="${VRL_IN}"/></div>
+      <div>${L('Location')}<input id="hoLoc" value="${esc(o ? o.location : '')}" placeholder="Jaipur" style="${VRL_IN}"/></div>
+      <div style="grid-column:1/-1">${L('Salary range')}<input id="hoSal" value="${esc(o ? o.salary : '')}" placeholder="Jaise 12,000 – 18,000" style="${VRL_IN}"/></div></div>
+    ${L('Requirement (experience, skills…)')}<textarea id="hoReq" rows="2" style="${VRL_IN};margin-bottom:8px">${esc(o ? o.requirements : '')}</textarea>
+    ${L('📢 Ad kahan post kiya')}<div style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px">${plats.map(p => `<label style="display:flex;gap:4px;align-items:center;font-size:12.5px;padding:4px 8px;border:1px solid var(--gray-200);border-radius:8px"><input type="checkbox" class="hoPlat" value="${esc(p)}" ${o && o.platforms.includes(p) ? 'checked' : ''}/> ${esc(p)}</label>`).join('')}</div>
+    ${o ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"><input type="checkbox" id="hoClosed" ${o.status === 'closed' ? 'checked' : ''}/> Post band (bharti poori / ab nahi chahiye)</label>` : ''}
+    <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveHrOpening(${id || 0},this)">✓ Save</button>`, 600);
+}
+async function saveHrOpening(id, btn) {
+  const g = i => document.getElementById(i).value.trim(), cl = document.getElementById('hoClosed');
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api('/api/hiring/openings', 'POST', { id: id || undefined, position: g('hoPos'), count: g('hoCount'), department: g('hoDept'), location: g('hoLoc'), salary: g('hoSal'),
+    requirements: g('hoReq'), platforms: [...document.querySelectorAll('.hoPlat:checked')].map(x => x.value), status: cl && cl.checked ? 'closed' : 'open' });
+  restore();
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  closeModal('hrOpModal'); showToast('✅ Opening save ho gayi'); loadHiring();
+}
+function openHrCandidate(id, openingId) {
+  const c = id ? hrData.candidates.find(x => x.id === id) : null;
+  const L = t => `<label style="font-size:12px;font-weight:600">${t}</label>`;
+  const opId = c ? c.openingId : openingId || 0;
+  const sources = HR_PLATFORMS.concat(c && c.source && !HR_PLATFORMS.includes(c.source) ? [c.source] : []);
+  const inp = (idd, label, val, ph, extra) => `<div>${L(label)}<input id="${idd}" value="${esc(val || '')}" placeholder="${ph || ''}" ${extra || ''} style="${VRL_IN}"/></div>`;
+  vrlModal('hrCandModal', `${scotModalHead('hrCandModal', c ? '✏️ Candidate details' : '＋ Candidate')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      ${inp('hcName', 'Naam *', c && c.name)}${inp('hcMobile', 'Mobile *', c && hrMob(c.mobile), '10 digit', 'inputmode="tel"')}
+      <div>${L('Post (opening)')}<select id="hcOpening" style="${VRL_IN}"><option value="0">-- chuno --</option>${hrData.openings.filter(o => o.status === 'open' || o.id === opId).map(o => `<option value="${o.id}" ${o.id === opId ? 'selected' : ''}>${esc(o.position)}</option>`).join('')}</select></div>
+      <div>${L('Kahan se aaya (source)')}<select id="hcSource" style="${VRL_IN}"><option value="">-- chuno --</option>${sources.map(s => `<option ${c && c.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+      ${inp('hcRef', 'Reference (kisne bheja)', c && c.reference)}${inp('hcCity', 'City', c && c.city)}
+      ${inp('hcExp', 'Experience (saal)', c && c.experience, 'Jaise 2')}${inp('hcNotice', 'Notice period', c && c.noticePeriod, 'Jaise 15 din')}
+      ${inp('hcCur', 'Abhi ki salary', c && c.currentCtc, '₹ per month')}${inp('hcExpCtc', 'Kitni salary chahiye', c && c.expectedCtc, '₹ per month')}
+      ${inp('hcEmail', 'Email', c && c.email, '', 'type="email"')}
+      <div>${L(c && c.hasResume ? 'Resume badlein' : 'Resume (PDF / photo, 3 MB tak)')}<input id="hcResume" type="file" accept=".pdf,.doc,.docx,image/*" style="${VRL_IN};padding:6px"/></div></div>
+    <div style="margin-top:8px">${L('Note')}<textarea id="hcNotes" rows="2" style="${VRL_IN};margin-bottom:10px">${esc(c ? c.notes : '')}</textarea></div>
+    <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveHrCandidate(${id || 0},this)">✓ Save</button>`, 640);
+}
+async function saveHrCandidate(id, btn, confirmDuplicate) {
+  const g = i => document.getElementById(i).value.trim();
+  const body = { id: id || undefined, name: g('hcName'), mobile: g('hcMobile'), openingId: Number(g('hcOpening')) || null, source: g('hcSource'), reference: g('hcRef'), city: g('hcCity'),
+    experience: g('hcExp'), noticePeriod: g('hcNotice'), currentCtc: g('hcCur'), expectedCtc: g('hcExpCtc'), email: g('hcEmail'), notes: g('hcNotes'), confirmDuplicate: !!confirmDuplicate };
+  if (!body.openingId) { const o = hrData.openings.length; if (o) { showToast('Kaunsi post ke liye — Post chunein', 'error'); return; } }
+  const f = document.getElementById('hcResume').files[0];
+  if (f) { if (f.size > 3 * 1024 * 1024) { showToast('Resume 3 MB se chhota lagayein', 'error'); return; } body.resume = await readFileAsDataUrl(f); body.resumeName = f.name; }
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api('/api/hiring/candidates', 'POST', body);
+  restore();
+  if (r && r.duplicate) { if (await uiConfirm(`${r.error}\n\nPhir bhi naya candidate banayein?`)) return saveHrCandidate(id, btn, true); return; }
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); if (r && r.id) loadHiring(); return; }
+  closeModal('hrCandModal'); showToast('✅ Candidate save ho gaya'); await loadHiring();
+  if (!id && r.id) openHrDetail(r.id);
+}
+async function openHrDetail(id) {
+  const c = hrData.candidates.find(x => x.id === id);
+  if (!c) return;
+  const op = c.openingId && hrData.openings.find(o => o.id === c.openingId);
+  const L = t => `<label style="font-size:12px;font-weight:600">${t}</label>`;
+  const row = (k, v) => v ? `<div><span style="color:var(--gray-500)">${k}:</span> <b>${esc(v)}</b></div>` : '';
+  const t = hrMob(c.mobile), plus3 = new Date(Date.now() + 330 * 60000 + 2 * 86400000).toISOString().slice(0, 10);
+  vrlModal('hrDetModal', `${scotModalHead('hrDetModal', `${esc(c.name)} ${hrPill(c.stage)}`)}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;font-size:12.5px;background:var(--gray-50);border-radius:10px;padding:10px 12px">
+      <div><span style="color:var(--gray-500)">Mobile:</span> <a href="tel:${t}"><b>📞 ${t}</b></a> <a href="https://wa.me/91${t}" target="_blank">💬</a></div>
+      ${row('Post', (op && op.position) || c.position)}${row('Source', c.source)}${row('Reference', c.reference)}${row('City', c.city)}${row('Experience', c.experience)}
+      ${row('Abhi salary', c.currentCtc)}${row('Chahiye', c.expectedCtc)}${row('Notice', c.noticePeriod)}${row('Email', c.email)}${row('Final salary', c.finalCtc)}${row('Joining', c.joiningDate ? fmtDateDMY(c.joiningDate) : '')}
+      ${c.notes ? `<div style="grid-column:1/-1"><span style="color:var(--gray-500)">Note:</span> ${esc(c.notes)}</div>` : ''}
+      <div style="grid-column:1/-1;display:flex;gap:8px;margin-top:4px">${c.hasResume ? `<a class="btn btn-sm btn-outline" href="/api/hiring/candidates/${c.id}/resume" target="_blank">📄 Resume</a>` : '<span style="font-size:11.5px;color:var(--gray-500)">Resume nahi lagaya</span>'}
+        <button class="btn btn-sm btn-outline" onclick="closeModal('hrDetModal');openHrCandidate(${c.id})">✏️ Details badlein</button></div></div>
+    <div style="margin-top:12px;padding:12px;border:1.5px solid var(--color-primary);border-radius:12px">
+      <div style="font-weight:800;margin-bottom:8px">✍️ Update — kya hua?</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div>${L('Stage')}<select id="hdStage" onchange="hrStageFields()" style="${VRL_IN}">${HR_STAGES.map(s => `<option value="${s.k}" ${s.k === c.stage ? 'selected' : ''}>${s.l}</option>`).join('')}</select></div>
+        <div id="hdNextBox">${L('Agla follow-up *')}<input id="hdNext" type="date" value="${plus3}" style="${VRL_IN}"/></div></div>
+      <div id="hdIntBox" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+        <div>${L('Round')}<select id="hdRound" style="${VRL_IN}"><option>R1</option><option>R2</option><option>R3</option><option>Final</option></select></div>
+        <div>${L('Interview kab *')}<input id="hdAt" type="datetime-local" style="${VRL_IN}"/></div>
+        <div>${L('Kaun lega')}<input id="hdBy" placeholder="Jaise Ajay sir" style="${VRL_IN}"/></div>
+        <div>${L('Result')}<select id="hdResult" style="${VRL_IN}"><option value="pending">Abhi hona hai</option><option value="pass">✅ Pass</option><option value="fail">❌ Fail</option><option value="no_show">🚫 Aaya nahi</option></select></div>
+        <div>${L('Rating (1-5)')}<select id="hdRating" style="${VRL_IN}"><option value="">—</option>${[1, 2, 3, 4, 5].map(n => `<option>${n}</option>`).join('')}</select></div></div>
+      <div id="hdSelBox" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+        <div>${L('Final salary')}<input id="hdCtc" value="${esc(c.finalCtc)}" placeholder="₹ per month" style="${VRL_IN}"/></div>
+        <div>${L('Joining date *')}<input id="hdJoin" type="date" value="${esc(c.joiningDate)}" style="${VRL_IN}"/></div></div>
+      <div style="margin-top:8px">${L('Remark * (kya baat hui)')}<textarea id="hdRemark" rows="2" style="${VRL_IN}"></textarea></div>
+      <button class="btn btn-green" style="width:100%;justify-content:center;margin-top:8px" onclick="saveHrUpdate(${c.id},this)">✓ Save update</button></div>
+    <div style="font-weight:800;margin:14px 0 6px">🕘 History</div><div id="hdHist"><div class="empty ui-skel">Loading…</div></div>`, 660);
+  hrStageFields();
+  const r = await api(`/api/hiring/candidates/${id}/events`);
+  const box = document.getElementById('hdHist');
+  if (!box) return;
+  if (!r || r.error) { box.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  const resL = { pending: 'abhi hona hai', pass: '✅ Pass', fail: '❌ Fail', no_show: '🚫 Aaya nahi' };
+  box.innerHTML = r.events.length ? r.events.map(e => `<div style="border-left:3px solid ${hrStageOf(e.stage).c};padding:6px 10px;margin-bottom:6px;background:var(--surface);font-size:12.5px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${hrPill(e.stage)}<span style="font-size:11px;color:var(--gray-500)">${esc(fmtDateDMY(e.at, true))} · ${esc(e.by)}</span></div>
+      ${e.round ? `<div style="margin-top:3px">🗓 <b>${esc(e.round)}</b> ${e.interviewAt ? esc(fmtDateDMY(e.interviewAt, true)) : ''}${e.interviewer ? ` · ${esc(e.interviewer)}` : ''} · ${resL[e.result] || ''}${e.rating ? ` · ⭐ ${e.rating}/5` : ''}</div>` : ''}
+      <div style="margin-top:3px">${esc(e.remark)}</div>${e.nextFollowup ? `<div style="font-size:11px;color:var(--gray-500)">Agla follow-up: ${fmtDateDMY(e.nextFollowup)}</div>` : ''}</div>`).join('') : '<div class="empty">Abhi koi update nahi</div>';
+}
+function hrStageFields() {
+  const s = (document.getElementById('hdStage') || {}).value;
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? (id === 'hdNextBox' ? '' : 'grid') : 'none'; };
+  show('hdIntBox', s === 'interview'); show('hdSelBox', s === 'selected' || s === 'joined'); show('hdNextBox', !HR_CLOSED.includes(s));
+}
+async function saveHrUpdate(id, btn) {
+  const g = i => { const el = document.getElementById(i); return el ? el.value.trim() : ''; };
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api(`/api/hiring/candidates/${id}/update`, 'POST', { stage: g('hdStage'), remark: g('hdRemark'), nextFollowup: g('hdNext'), round: g('hdRound'), interviewAt: g('hdAt'),
+    interviewer: g('hdBy'), result: g('hdResult'), rating: g('hdRating'), finalCtc: g('hdCtc'), joiningDate: g('hdJoin') });
+  restore();
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  showToast('✅ Update save ho gaya'); await loadHiring(); openHrDetail(id);
+}
+
 // naam, number, gaadi, area, charges; O2D access wale add / edit / delete.
 let dpData = null;
 const DP_TYPES = ['Rickshaw', 'E-Rickshaw', 'Tempo', 'Pickup', 'Loading Auto', 'Bike', 'Transport'];
@@ -31362,7 +31568,6 @@ async function loadCapitalEmployed() {
   ceData = d; ceRateDraft = {};
   renderCapitalEmployed();
 }
-function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
 async function ceSaveCash(btn, clear) {
   const inp = document.getElementById('ceCashInp'), v = clear ? '' : (inp ? inp.value.trim() : '');
   if (!clear && !(v !== '' && Number(v) >= 0)) { showToast('Cash in hand ka amount daalein', 'error'); return; }
@@ -31374,6 +31579,7 @@ async function ceSaveCash(btn, clear) {
   loadCapitalEmployed();
 }
 function ceRateEdit(inp) {
+function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
   const v = inp.value.trim();
   if (v === '') delete ceRateDraft[inp.dataset.item]; else ceRateDraft[inp.dataset.item] = v;
   const b = document.getElementById('ceSaveRatesBtn'), n = Object.keys(ceRateDraft).length;
@@ -31444,9 +31650,9 @@ function exportCapitalEmployed() {
   a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `Capital_Employed_${d.asOf}.csv`; a.click();
 }
-// Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
 // ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
 // Sundays have no expense (off). Dates = the page's From–To picker.
+// Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
 let dnpSet = null;
 async function loadDailyNp() {
   const s = document.getElementById('gpStart').value, e = document.getElementById('gpEnd').value;
@@ -31897,9 +32103,9 @@ async function loadGrossProfit() {
   if (gpView === 'np') return loadNetProfit();
   if (gpView === 'dnp') return loadDailyNp();
   if (gpView === 'ce') { if (ME && ME.role === 'admin') return loadCapitalEmployed(); gpView = 'product'; }
-  out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
   const out = document.getElementById('gpResults');
   const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
+  out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
   if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
   if (!d || d.error) { out.innerHTML = `<div class="empty" style="background:var(--surface);border-radius:14px;border:1px solid var(--color-danger-border);color:var(--color-danger)">⚠️ ${esc((d && d.error) || 'Failed')}</div>`; return; }
   gpData = d; gpShown = 60; gpOpenDealer = '';
@@ -32019,9 +32225,9 @@ function renderGrossProfit() {
     // "Bina laagat wale" filter left on while every product now has a cost hid the whole list,
     // and its toggle link only shows when something is uncosted (client video 2026-12-05) — so drop it.
     if (gpOnlyNoCost && !d.products.some(p => p.costRate == null)) gpOnlyNoCost = false;
-    const page = rows.slice(0, gpShown);
     rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
     table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
+    const page = rows.slice(0, gpShown);
       <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
       <tbody>${page.map((p, i) => {
         if (p.single) return one(p, i, false);
@@ -32092,9 +32298,9 @@ function renderGrossProfit() {
 function exportGrossProfit() {
   if (gpView === 'dnp') return exportDailyNp();
   if (gpView === 'ce') return exportCapitalEmployed();
-  if (gpView === 'np') return exportNetProfit();
   if (gpView === 'salesman') return exportSalesmanPl();
   if (!gpData) return;
+  if (gpView === 'np') return exportNetProfit();
   const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = gpView === 'product'
     ? [['Product', 'Qty', 'Sales (ex GST)', 'Avg Sale Rate (ex GST)', 'Cost Rate (ex GST)', 'Cost Source', 'Cost', 'Gross Profit', 'GP %', 'Stock', 'ITR'].join(',')].concat(gpSortRows(gpData.products).map(p => [p.item, p.qty, p.sales, p.avgRate, p.costRate, p.costSource, p.cost, p.gp, p.gpPct, p.stockEnd, p.itr].map(q).join(',')))
