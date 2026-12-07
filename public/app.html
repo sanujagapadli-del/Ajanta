@@ -28989,8 +28989,8 @@ async function saveHrUpdate(id, btn) {
   showToast('✅ Update save ho gaya'); await loadHiring(); openHrDetail(id);
 }
 
-// naam, number, gaadi, area, charges; O2D access wale add / edit / delete.
 // ── 🛺 Delivery Partners (client list 2026-11-18 #4): rickshaw / delivery partner list under O2D —
+// naam, number, gaadi, area, charges; O2D access wale add / edit / delete.
 let dpData = null;
 const DP_TYPES = ['Rickshaw', 'E-Rickshaw', 'Tempo', 'Pickup', 'Loading Auto', 'Bike', 'Transport'];
 async function loadDp() {
@@ -31690,8 +31690,8 @@ async function ceSaveCash(btn, clear) {
   loadCapitalEmployed();
 }
 function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
-  const v = inp.value.trim();
 function ceRateEdit(inp) {
+  const v = inp.value.trim();
   if (v === '') delete ceRateDraft[inp.dataset.item]; else ceRateDraft[inp.dataset.item] = v;
   const b = document.getElementById('ceSaveRatesBtn'), n = Object.keys(ceRateDraft).length;
   if (b) { b.style.display = n ? '' : 'none'; b.textContent = `💾 Save ${n} rate${n === 1 ? '' : 's'}`; }
@@ -31763,8 +31763,8 @@ function exportCapitalEmployed() {
 }
 // ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
 // Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
-let dnpSet = null;
 // Sundays have no expense (off). Dates = the page's From–To picker.
+let dnpSet = null;
 async function loadDailyNp() {
   const s = document.getElementById('gpStart').value, e = document.getElementById('gpEnd').value;
   const out = document.getElementById('gpResults');
@@ -32216,8 +32216,8 @@ async function loadGrossProfit() {
   if (gpView === 'ce') { if (ME && ME.role === 'admin') return loadCapitalEmployed(); gpView = 'product'; }
   const out = document.getElementById('gpResults');
   out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
-  if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
   const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
+  if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
   if (!d || d.error) { out.innerHTML = `<div class="empty" style="background:var(--surface);border-radius:14px;border:1px solid var(--color-danger-border);color:var(--color-danger)">⚠️ ${esc((d && d.error) || 'Failed')}</div>`; return; }
   gpData = d; gpShown = 60; gpOpenDealer = '';
   renderGrossProfit();
@@ -32338,8 +32338,8 @@ function renderGrossProfit() {
     if (gpOnlyNoCost && !d.products.some(p => p.costRate == null)) gpOnlyNoCost = false;
     rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
     const page = rows.slice(0, gpShown);
-      <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
     table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
+      <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
       <tbody>${page.map((p, i) => {
         if (p.single) return one(p, i, false);
         const open = gpOpenProduct === p.item;
@@ -32411,8 +32411,8 @@ function exportGrossProfit() {
   if (gpView === 'ce') return exportCapitalEmployed();
   if (gpView === 'salesman') return exportSalesmanPl();
   if (gpView === 'np') return exportNetProfit();
-  const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   if (!gpData) return;
+  const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = gpView === 'product'
     ? [['Product', 'Qty', 'Sales (ex GST)', 'Avg Sale Rate (ex GST)', 'Cost Rate (ex GST)', 'Cost Source', 'Cost', 'Gross Profit', 'GP %', 'Stock', 'ITR'].join(',')].concat(gpSortRows(gpData.products).map(p => [p.item, p.qty, p.sales, p.avgRate, p.costRate, p.costSource, p.cost, p.gp, p.gpPct, p.stockEnd, p.itr].map(q).join(',')))
     : gpView === 'vendor'
