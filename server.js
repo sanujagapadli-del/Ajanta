@@ -8019,6 +8019,42 @@ app.delete('/api/o2d-fms/price-list/:id', requireAuth, async (req, res) => {
   } catch (err) { sendServerError(res, err); }
 });
 
+// 📊 Dealer Analysis (client 2026-12-07) — per dealer from O2D orders (sale orders, cancelled lines out, ♻ replacement
+// orders out): value by month (last 12), last order, active / slipping / inactive, new this period, Tally outstanding.
+// Sales figures → Admin or the MD Summary tick (same people who see sales on MD Summary).
+app.get('/api/dealers/analysis', requireAuth, async (req, res) => {
+  try {
+    if (!(req.session.role === 'admin' || await hasPageGrant(req, 'md-summary'))) return res.status(403).json({ error: 'Dealer analysis sirf Admin / MD Summary wale dekh sakte hain' });
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    const [orders, [dl], bal] = await Promise.all([getO2dOrders(),
+      withDealerTables(() => db.query('SELECT counter_name, city, tally_name, hidden_at FROM o2d_dealers')).catch(() => [[]]),
+      getLedgerBalancesByDealer().catch(() => ({}))]);
+    const key = v => String(v || '').trim().toLowerCase();
+    const value = o => (o.products || []).filter(p => !p.cancelled).reduce((a, p) => a + (Number(p.rate) || 0) * (Number(p.qty) || 0), 0);
+    const by = {};
+    dl.forEach(d => { if (!d.counter_name || d.hidden_at) return; by[key(d.counter_name)] = { name: d.counter_name.trim(), city: d.city || '', tally: d.tally_name || '', orders: 0, value: 0, months: {}, first: '', last: '', salesman: '', inMaster: true }; });
+    orders.forEach(o => {
+      if (o.cancelled || o.orderType === 'replacement') return;
+      const k = key(o.counterName); if (!k) return;
+      const d = String(o.timestamp || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      const v = value(o); if (!(v > 0)) return;
+      const x = by[k] = by[k] || { name: String(o.counterName).trim(), city: o.area || '', tally: '', orders: 0, value: 0, months: {}, first: '', last: '', salesman: '', inMaster: false };
+      x.orders++; x.value += v; const ym = d.slice(0, 7); x.months[ym] = (x.months[ym] || 0) + v;
+      if (!x.first || d < x.first) x.first = d;
+      if (!x.last || d >= x.last) { x.last = d; x.salesman = o.orderBy || x.salesman; }
+      if (!x.city && o.area) x.city = o.area;
+    });
+    const days = d => d ? Math.round((new Date(today + 'T00:00:00Z') - new Date(d + 'T00:00:00Z')) / 86400000) : null;
+    const dealers = Object.values(by).map(x => {
+      const b = bal[key(x.tally)] || bal[key(x.name)] || null;
+      return { name: x.name, city: x.city, salesman: x.salesman, orders: x.orders, value: Math.round(x.value), first: x.first, last: x.last, daysSince: days(x.last), inMaster: x.inMaster,
+        months: Object.fromEntries(Object.entries(x.months).map(([m, v]) => [m, Math.round(v)])),
+        outstanding: b ? Math.round((Number(b.closingBalance) || 0) * (/^cr/i.test(b.drCr) ? -1 : 1)) : null };
+    });
+    res.json({ today, dealers });
+  } catch (err) { sendServerError(res, err); }
+});
+
 // ── Stock (Ajanta appliance stock — fans, blenders etc.) ─────────────────
 // ajanta_stock_items already exists in production (seeded from the "Ajanta
 // Stock" Google Sheet); ensureStockTable/withStockTable only exist so a
@@ -8243,6 +8279,43 @@ app.post('/api/stock/physical', requireAuth, async (req, res) => {
     if (conn) await conn.rollback().catch(() => {});
     sendServerError(res, err);
   } finally { if (conn) conn.release(); }
+});
+
+// 📊 Stock Analysis (client 2026-12-07: "analysis / reports in all modules") — month-wise IN / OUT (qty + value) by source,
+// item health (fast / slow / dead / negative), stock value at the latest purchase rate, physical-count differences.
+app.get('/api/stock/analysis', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAccessStock(req))) return res.status(403).json({ error: 'You do not have access to Stock' });
+    await ensureStockTxnSchema();
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    const [[items], [months], [last], [rates], [phy]] = await Promise.all([
+      db.query('SELECT item_code, description, uom, current_stock, category FROM ajanta_stock_items'),
+      db.query(`SELECT DATE_FORMAT(txn_date,'%Y-%m') AS ym, direction, source, SUM(quantity) AS qty, SUM(quantity * COALESCE(rate,0)) AS val, COUNT(*) AS n
+        FROM ajanta_stock_transactions WHERE status<>'Cancelled' AND applied=1 AND txn_date >= DATE_SUB(DATE_FORMAT(CURDATE(),'%Y-%m-01'), INTERVAL 11 MONTH)
+        GROUP BY ym, direction, source ORDER BY ym`),
+      db.query(`SELECT item_code, DATE_FORMAT(MAX(CASE WHEN direction='OUT' AND source<>'physical' THEN txn_date END),'%Y-%m-%d') AS last_out,
+          DATE_FORMAT(MAX(CASE WHEN direction='IN' AND source<>'physical' THEN txn_date END),'%Y-%m-%d') AS last_in,
+          SUM(CASE WHEN direction='OUT' AND source<>'physical' AND txn_date >= DATE_SUB(CURDATE(), INTERVAL 29 DAY) THEN quantity ELSE 0 END) AS out30,
+          SUM(CASE WHEN direction='OUT' AND source<>'physical' AND txn_date >= DATE_SUB(CURDATE(), INTERVAL 89 DAY) THEN quantity ELSE 0 END) AS out90,
+          SUM(CASE WHEN direction='OUT' AND source<>'physical' AND txn_date >= DATE_SUB(CURDATE(), INTERVAL 179 DAY) THEN quantity ELSE 0 END) AS out180
+        FROM ajanta_stock_transactions WHERE status<>'Cancelled' AND applied=1 GROUP BY item_code`),
+      // Latest purchase rate per item (IN with a rate), else the latest sale rate.
+      db.query(`SELECT t.item_code, t.direction, t.rate FROM ajanta_stock_transactions t
+        JOIN (SELECT item_code, direction, MAX(id) AS id FROM ajanta_stock_transactions WHERE status<>'Cancelled' AND rate > 0 GROUP BY item_code, direction) m ON m.id = t.id`),
+      db.query(`SELECT DATE_FORMAT(txn_date,'%Y-%m-%d') AS d, direction, item_code, item_name, quantity, remarks, created_by FROM ajanta_stock_transactions
+        WHERE source='physical' AND status<>'Cancelled' ORDER BY txn_date DESC, id DESC LIMIT 300`)
+    ]);
+    const lastBy = Object.fromEntries(last.map(l => [l.item_code, l]));
+    const rateBy = {};
+    rates.forEach(r => { const o = rateBy[r.item_code] = rateBy[r.item_code] || {}; o[r.direction] = Number(r.rate) || 0; });
+    const rateOf = c => (rateBy[c] && (rateBy[c].IN || rateBy[c].OUT)) || 0;
+    const days = d => d ? Math.round((new Date(today + 'T00:00:00Z') - new Date(d + 'T00:00:00Z')) / 86400000) : null;
+    res.json({ today, months: months.map(m => ({ ym: m.ym, dir: m.direction, source: m.source || 'manual', qty: Number(m.qty) || 0, val: Math.round(Number(m.val) || 0), n: m.n })),
+      items: items.map(it => { const l = lastBy[it.item_code] || {}; return { code: it.item_code, name: it.description, uom: it.uom, cat: it.category === 'spare' ? 'spare' : 'finished',
+        stock: Number(it.current_stock) || 0, rate: rateOf(it.item_code), out30: Number(l.out30) || 0, out90: Number(l.out90) || 0, out180: Number(l.out180) || 0,
+        lastOut: l.last_out || '', lastIn: l.last_in || '', daysSinceOut: days(l.last_out) }; }),
+      physical: phy.map(x => ({ date: x.d, dir: x.direction, code: x.item_code, name: x.item_name, qty: Number(x.quantity) || 0, rate: rateOf(x.item_code), remarks: x.remarks || '', by: x.created_by || '' })) });
+  } catch (err) { sendServerError(res, err); }
 });
 
 // ── Stock Inward/Outward ledger ───────────────────────────────────────────

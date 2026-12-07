@@ -2616,6 +2616,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
   <div id="page-rental" class="page">
     <div style="background:var(--surface);border-radius:16px;border:1px solid var(--gray-200);padding:14px 18px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div style="font-size:19px;font-weight:900;color:var(--gray-900);margin-right:auto">🏠 Rental <span style="font-size:12px;font-weight:600;color:var(--gray-500)">— jo kiraya hume milta hai</span></div>
+      <button class="btn btn-outline" id="rentAnaBtn" onclick="toggleRentAnalysis()">📊 Analysis</button>
       <button class="btn btn-outline" onclick="openRentUnit(0)">＋ Kiraayedaar</button>
       <button class="btn btn-outline" onclick="openRentBill()">⚡ Bijli / Paani bill</button>
       <button class="btn btn-green" onclick="openRentPay(0)">💰 Kiraya aaya</button>
@@ -16548,7 +16549,7 @@ async function loadDealersPage() {
   const wrap = document.getElementById('dealerPageWrap');
   if (!o2dDealersLoaded) wrap.innerHTML = `<div class="empty">Loading dealers…</div>`;
   await loadO2dDealers(false);
-  renderDealerGrid();
+  dealerAnaOn ? renderDealerAnalysis() : renderDealerGrid();
 }
 
 function starsHtml(n) {
@@ -16615,6 +16616,7 @@ function renderDealerGrid() {
         </select>
         <button class="btn btn-outline" onclick="openOnboardingList()">📋 Onboarding forms</button>
         <button class="btn btn-outline" onclick="exportDealersCsv()" title="Saare dealers (search / filter ke hisaab se) — sab pages">⬇ CSV</button>
+        ${ME.role === 'admin' || MY_PAGES.has('md-summary') ? `<button class="btn btn-outline" onclick="toggleDealerAnalysis()" title="Kaun kharid raha hai, kaun ruk gaya, top dealers, city / salesman-wise">📊 Analysis</button>` : ''}
         ${ME.role === 'admin' || MY_PAGES.has('dealers-edit') ? `<button class="btn btn-outline" onclick="openAddDealerModal()" title="Seedha naam / city / phone se dealer jodo (bina onboarding form)">+ Seedha dealer jodo</button>` : ''}
         <button class="btn btn-green" onclick="openDealerOnboardModal()">+ New Dealer (Onboarding form)</button>
       </div>
@@ -17804,10 +17806,12 @@ function renderStockPage() {
       <div style="display:flex;gap:28px;border-bottom:1.5px solid var(--gray-200);margin-bottom:20px">
         ${_underlineTabHtml(stockTab==='register','Daily Register',"switchStockTab('register')")}
         ${_underlineTabHtml(stockTab==='report','Report',"switchStockTab('report')")}
+        ${_underlineTabHtml(stockTab==='ana','📊 Analysis',"switchStockTab('ana')")}
       </div>
       <div id="stockTabBody"></div>
     </div>`;
   if (stockTab === 'register') loadStockRegister(false);
+  else if (stockTab === 'ana') renderStockAnalysis();
   else renderStockGrid();
 }
 
@@ -18010,10 +18014,11 @@ async function loadStockRegister(refresh) {
   if (!stockReg || stockReg.from !== rg.from || stockReg.to !== rg.to || refresh) {
     body.innerHTML = `<div class="empty">Loading register…</div>`;
     const r = await api(`/api/stock/register?date=${stockRegDate}&from=${rg.from}&to=${rg.to}${refresh ? '&refresh=1' : ''}`);
-    if (r && r.error) { body.innerHTML = `<div class="empty">⚠️ ${esc(r.error)}</div>`; return; }
+    if (r && r.error) { if (stockTab === 'register') body.innerHTML = `<div class="empty">⚠️ ${esc(r.error)}</div>`; return; }
     stockReg = r;
     if (refresh) await loadStock(true);
   }
+  if (stockTab !== 'register') return; // switched to Report / Analysis while it loaded
   renderStockRegister();
 }
 
@@ -22149,8 +22154,9 @@ function renderCollection() {
   const fups = colFollowUps();
   const parties = colParties();
   const paidRows = colPaidRows();
-  document.getElementById('colTabs').innerHTML = colFilterBar() + tab('calls', `📞 Call karne hain (${calls.length})`) + tab('fu', `📅 Follow-up (${fups.length})`) + tab('msgs', `💬 15 din WhatsApp (${msgs.length})`) + tab('done', `✅ Call ho gaye (${done.length})`) + tab('parties', `👥 Parties (${parties.length})`) + tab('paid', `💰 Paid / Jama (${paidRows.length})`) + ddTab;
+  document.getElementById('colTabs').innerHTML = colFilterBar() + tab('calls', `📞 Call karne hain (${calls.length})`) + tab('fu', `📅 Follow-up (${fups.length})`) + tab('msgs', `💬 15 din WhatsApp (${msgs.length})`) + tab('done', `✅ Call ho gaye (${done.length})`) + tab('parties', `👥 Parties (${parties.length})`) + tab('paid', `💰 Paid / Jama (${paidRows.length})`) + ddTab + tab('ana', '📊 Analysis');
   if (colTab === 'dues') return renderDeliveryDues();
+  if (colTab === 'ana') return renderColAnalysis(document.getElementById('colWrap'));
   const synced = colData.lastSynced ? new Date(colData.lastSynced) : null;
   const stale = synced ? Math.floor((Date.now() - synced.getTime()) / 86400000) : null;
   // Age buckets (Ajay sir, 2026-10-24): sum of the bills at least N days old; click → those bills.
@@ -24369,7 +24375,8 @@ function renderSmp() {
   const isLate = g => g.status === 'With salesman' && g.days > 15 && !(g.holdUntil && g.holdUntil >= today);
   const out = all.filter(g => g.status === 'With salesman'), old = out.filter(isLate);
   const tab = (k, l) => `<button class="btn btn-sm ${smpTab === k ? 'btn-primary' : 'btn-outline'}" onclick="smpSetTab('${jsArg(k)}')">${l}</button>`;
-  document.getElementById('smpTabs').innerHTML = tab('out', `With salesman (${out.length})${old.length ? ` · ⚠ ${old.length} over 15 days` : ''}`) + tab('all', `All (${all.length})`);
+  document.getElementById('smpTabs').innerHTML = tab('out', `With salesman (${out.length})${old.length ? ` · ⚠ ${old.length} over 15 days` : ''}`) + tab('all', `All (${all.length})`) + tab('ana', '📊 Analysis');
+  if (smpTab === 'ana') return renderSmpAnalysis(document.getElementById('smpWrap'));
   const q = document.getElementById('smpSearch').value.trim().toLowerCase();
   const list = (smpTab === 'out' ? out : all).filter(g => !q || `${g.grps.join(' ')} ${g.salesmanName} ${g.dealerName} ${g.purpose} ${g.lines.map(s => s.itemName + ' ' + s.code).join(' ')}`.toLowerCase().includes(q));
   const badge = g => {
@@ -28674,6 +28681,7 @@ async function loadRental() {
   const r = await api('/api/rental');
   if (!r || r.error) { wrap.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load failed')}</div>`; return; }
   rentData = r;
+  if (rentAnaOn) return renderRentAnalysis();
   const ym = rentYm(r.today), act = r.units.filter(u => u.active);
   const st = act.map(u => ({ u, s: rentStatus(u) }));
   const monthRent = st.reduce((a, x) => a + x.s.thisDue.total, 0), gotThis = st.reduce((a, x) => a + Math.min(x.s.thisMonth, x.s.thisDue.total), 0), dueAll = st.reduce((a, x) => a + x.s.due, 0);
@@ -29450,6 +29458,239 @@ function fmsRepGroup(items, keyFn, valueFn, byValue) {
   return Object.entries(m).sort((a, b) => byValue ? b[1].v - a[1].v : b[1].n - a[1].n);
 }
 const fmsRepPct = (n, d) => d ? Math.round(n * 1000 / d) / 10 : 0;
+
+// ══════════════════════════════════════════════════════
+// 📊 MODULE ANALYSIS (client 2026-12-07: "analysis / reports in all modules") — Stock, Dealers, Payment Follow-up,
+// Samples, Rental. Built on the FMS REPORT KIT above; each renders inline in its page (tab / toggle).
+// ══════════════════════════════════════════════════════
+const ANA_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const anaYmLabel = ym => `${ANA_MON[+ym.slice(5, 7) - 1]} ${ym.slice(2, 4)}`;
+function anaLastMonths(today, n) { const out = []; let [y, m] = today.slice(0, 7).split('-').map(Number); for (let i = 0; i < n; i++) { out.unshift(`${y}-${String(m).padStart(2, '0')}`); m--; if (!m) { m = 12; y--; } } return out; }
+const anaChartBox = (id, h) => `<div style="height:${h || 220}px;position:relative"><canvas id="${id}"></canvas></div>`;
+const anaNum = n => Number(n || 0).toLocaleString('en-IN');
+const anaAddDays = (ymd, n) => { const x = new Date(ymd + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+// Grouped bars (two or more series) — fmsRepBar draws one.
+function anaBars(id, labels, sets, o = {}) {
+  // Start at the first month that has data (no long empty run before the app's data begins).
+  const first = labels.findIndex((_, i) => sets.some(s => s.data[i]));
+  if (first > 0 && !o.keepEmpty) { labels = labels.slice(first); sets = sets.map(s => ({ ...s, data: s.data.slice(first) })); }
+  const pal = [fmsRepCssVar('--color-primary'), fmsRepCssVar('--color-success'), fmsRepCssVar('--color-warning'), fmsRepCssVar('--color-danger')];
+  fmsRepChart(id, { type: 'bar', data: { labels, datasets: sets.map((s, i) => ({ label: s.label, data: s.data, backgroundColor: s.color || pal[i % pal.length], borderRadius: 5, maxBarThickness: 26 })) },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: sets.length > 1, position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } }, tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${o.money ? inr(c.raw) : anaNum(c.raw)}` } } },
+      scales: { x: { grid: { display: false }, ticks: { font: { size: 10 } } }, y: { beginAtZero: true, ticks: { font: { size: 10 }, callback: v => o.money ? (Math.abs(v) >= 100000 ? `₹${Math.round(v / 1000) / 100}L` : Math.abs(v) >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`) : v } } } } });
+}
+const anaDrill = (key, title, list, fn) => fmsRepSetDrill(key, title, list.map(fn));
+
+// ── 📦 STOCK ──
+let stockAna = null, stockAnaCat = 'all';
+async function renderStockAnalysis(force) {
+  const body = document.getElementById('stockTabBody'); if (!body) return;
+  if (!stockAna || force) {
+    body.innerHTML = '<div class="empty ui-skel" aria-busy="true">Loading…</div>';
+    const r = await api('/api/stock/analysis');
+    if (!r || r.error) { body.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+    stockAna = r;
+  }
+  if (stockTab !== 'ana') return;
+  const d = stockAna, items = d.items.filter(i => stockAnaCat === 'all' || i.cat === stockAnaCat);
+  const val = i => Math.max(0, i.stock) * i.rate;
+  const inStock = items.filter(i => i.stock > 0), noRate = inStock.filter(i => !i.rate);
+  const dead = inStock.filter(i => !i.out180).sort((a, b) => val(b) - val(a));
+  const slow = inStock.filter(i => i.out180 && i.out90 && i.stock / (i.out90 / 90) > 180).sort((a, b) => val(b) - val(a));
+  const neg = items.filter(i => i.stock < 0).sort((a, b) => a.stock - b.stock);
+  const fast = items.filter(i => i.out90 > 0).sort((a, b) => b.out90 - a.out90).slice(0, 15);
+  const codes = new Set(items.map(i => i.code));
+  const phy = d.physical.filter(p => codes.has(p.code));
+  const phyVal = p => (p.dir === 'IN' ? 1 : -1) * p.qty * p.rate;
+  const totVal = inStock.reduce((a, i) => a + val(i), 0), deadVal = dead.reduce((a, i) => a + val(i), 0);
+  const months = anaLastMonths(d.today, 12);
+  const m = (ym, dir, src) => d.months.filter(x => x.ym === ym && x.dir === dir && (!src || (src === 'other' ? !['purchase', 'o2d', 'physical'].includes(x.source) : x.source === src)));
+  const sum = (l, k) => l.reduce((a, x) => a + x[k], 0);
+  const row = i => ({ title: esc(i.name), sub: `${esc(i.code)} · stock ${anaNum(i.stock)} ${esc(i.uom || '')}${i.lastOut ? ` · last OUT ${fmtDateDMY(i.lastOut)}` : ' · kabhi OUT nahi'}`, value: i.rate ? inr(val(i)) : '—', onclick: `openStockItemHistory('${jsArg(i.code)}')` });
+  const cat = (k, l) => `<button class="btn btn-sm ${stockAnaCat === k ? 'btn-primary' : 'btn-outline'}" onclick="stockAnaCat='${k}';renderStockAnalysis()">${l}</button>`;
+  body.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;align-items:center">${cat('all', 'Sab')}${cat('finished', '📦 Finished Goods')}${cat('spare', '🔧 Spare Parts')}
+      <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="renderStockAnalysis(true)">🔄 Refresh</button></div>
+    ${fmsRepStatGrid([
+      fmsRepStat('Stock value', inr(totVal), { icon: '💰', sub: `${inStock.length} items stock me${noRate.length ? ` · ${noRate.length} ka rate nahi` : ''}`, title: 'Stock × last purchase rate (purchase nahi to last sale rate)', drill: noRate.length ? anaDrill('sa-norate', 'Rate nahi mila (value me nahi gina)', noRate, row) : '' }),
+      fmsRepStat('Dead stock', `${dead.length} · ${inr(deadVal)}`, { icon: '🪦', tone: dead.length ? 'bad' : 'good', sub: '180 din se ek bhi OUT nahi', drill: anaDrill('sa-dead', 'Dead stock — 180 din se nahi bika', dead, row) }),
+      fmsRepStat('Slow moving', slow.length, { icon: '🐢', tone: slow.length ? 'warn' : 'good', sub: '6 mahine+ ka stock pada hai', drill: anaDrill('sa-slow', 'Slow — abhi ki speed se 180+ din chalega', slow, i => ({ ...row(i), sub: row(i).sub + ` · ~${Math.round(i.stock / (i.out90 / 90))} din ka stock` })) }),
+      fmsRepStat('Minus stock', neg.length, { icon: '⚠️', tone: neg.length ? 'bad' : 'good', sub: 'IN entry chhooti hai ya ginti chahiye', drill: anaDrill('sa-neg', 'Minus stock', neg, row) }),
+      fmsRepStat('Physical ginti farak', `<span style="color:var(--color-success-text)">+${inr(phy.filter(p => p.dir === 'IN').reduce((a, p) => a + phyVal(p), 0))}</span> / <span style="color:var(--color-danger)">−${inr(-phy.filter(p => p.dir === 'OUT').reduce((a, p) => a + phyVal(p), 0))}</span>`, { icon: '🔢', tone: phy.length ? 'warn' : 'neutral', sub: `${phy.length} entries · + zyada mila, − kam mila`, drill: anaDrill('sa-phy', 'Physical ginti ke farak', phy, p => ({ title: esc(p.name), sub: `${fmtDateDMY(p.date)} · ${esc(p.remarks)} · ${esc(p.by)}`, value: `${p.dir === 'IN' ? '+' : '−'}${anaNum(p.qty)}`, valueColor: p.dir === 'IN' ? 'var(--color-success-text)' : 'var(--color-danger)', onclick: `openStockItemHistory('${jsArg(p.code)}')` })) })
+    ])}
+    ${fmsRepCard('📈 Mahine ka IN / OUT value', 'pichhle 12 mahine · rate wali entries', anaChartBox('saMonthChart', 240))}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('🚀 Sabse zyada bikne wale', '90 din OUT', fmsRepTable(['Item', 'OUT 90 din', 'Stock', 'Din ka stock'], fast.map(i => ({ cells: [esc(i.name), anaNum(i.out90), anaNum(i.stock), i.stock > 0 ? Math.round(i.stock / (i.out90 / 90)) + ' din' : '<span style="color:var(--color-danger)">khatam</span>'], onclick: `openStockItemHistory('${jsArg(i.code)}')` })), { maxHeight: 420 }))}
+      ${fmsRepCard('🪦 Dead stock — sabse zyada paisa ruka', '180 din se nahi bika', fmsRepTable(['Item', 'Stock', 'Value', 'Last OUT'], dead.slice(0, 15).map(i => ({ cells: [esc(i.name), anaNum(i.stock), i.rate ? inr(val(i)) : '—', i.lastOut ? fmtDateDMY(i.lastOut) : 'kabhi nahi'], onclick: `openStockItemHistory('${jsArg(i.code)}')` })), { maxHeight: 420, empty: 'Koi dead stock nahi 👍' }))}
+    </div>
+    ${fmsRepCard('🗓 Mahine-wise', 'qty (value)', fmsRepTable(['Mahina', 'Purchase IN', 'Sale OUT (O2D)', 'Baaki IN', 'Baaki OUT', 'Physical ±'], months.slice().reverse().map(ym => {
+      const pin = m(ym, 'IN', 'purchase'), sout = m(ym, 'OUT', 'o2d'), oin = m(ym, 'IN', 'other'), oout = m(ym, 'OUT', 'other');
+      const ph = sum(m(ym, 'IN', 'physical'), 'qty') - sum(m(ym, 'OUT', 'physical'), 'qty');
+      const c = l => sum(l, 'qty') ? `${anaNum(sum(l, 'qty'))}${sum(l, 'val') ? ` <span style="color:var(--gray-500)">(${inr(sum(l, 'val'))})</span>` : ''}` : '—';
+      return { cells: [anaYmLabel(ym), c(pin), c(sout), c(oin), c(oout), ph ? `<b style="color:${ph > 0 ? 'var(--color-success-text)' : 'var(--color-danger)'}">${ph > 0 ? '+' : ''}${anaNum(ph)}</b>` : '—'] };
+    })))}`;
+  anaBars('saMonthChart', months.map(anaYmLabel), [
+    { label: 'IN value', data: months.map(ym => sum(m(ym, 'IN').filter(x => x.source !== 'physical'), 'val')) },
+    { label: 'OUT value', data: months.map(ym => sum(m(ym, 'OUT').filter(x => x.source !== 'physical'), 'val')) }], { money: true });
+}
+
+// ── 🏪 DEALERS ──
+let dealerAna = null, dealerAnaOn = false;
+function toggleDealerAnalysis() { dealerAnaOn = !dealerAnaOn; dealerAnaOn ? renderDealerAnalysis() : renderDealerGrid(); }
+async function renderDealerAnalysis(force) {
+  const wrap = document.getElementById('dealerPageWrap'); if (!wrap) return;
+  const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><div style="font-size:17px;font-weight:800;margin-right:auto">📊 Dealer Analysis</div>
+    <button class="btn btn-outline btn-sm" onclick="renderDealerAnalysis(true)">🔄 Refresh</button><button class="btn btn-outline btn-sm" onclick="exportDealerAnalysis()">⬇ Excel</button><button class="btn btn-primary btn-sm" onclick="toggleDealerAnalysis()">📋 Dealer list</button></div>`;
+  if (!dealerAna || force) {
+    wrap.innerHTML = `<div style="padding:16px">${head}<div class="empty ui-skel" aria-busy="true">Loading…</div></div>`;
+    const r = await api('/api/dealers/analysis');
+    if (!r || r.error) { wrap.innerHTML = `<div style="padding:16px">${head}<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div></div>`; return; }
+    dealerAna = r;
+  }
+  if (!dealerAnaOn) return;
+  const d = dealerAna, months = anaLastMonths(d.today, 12), m12 = new Set(months);
+  const v12 = x => Object.entries(x.months).reduce((a, [k, v]) => a + (m12.has(k) ? v : 0), 0);
+  const L = d.dealers.map(x => ({ ...x, v12: v12(x) }));
+  const buying = L.filter(x => x.orders);
+  const active = buying.filter(x => x.daysSince <= 30), slipping = buying.filter(x => x.daysSince > 30 && x.daysSince <= 90), lost = buying.filter(x => x.daysSince > 90);
+  const never = L.filter(x => !x.orders && x.inMaster);
+  // New = first order in the last 90 days AND at least 30 days after O2D data starts (else every dealer looks new).
+  const dataStart = buying.reduce((a, x) => !a || (x.first && x.first < a) ? x.first : a, '');
+  const newFrom = [anaAddDays(d.today, -90), anaAddDays(dataStart || d.today, 30)].sort()[1];
+  const newD = buying.filter(x => x.first && x.first >= newFrom);
+  const tot12 = L.reduce((a, x) => a + x.v12, 0);
+  const top = L.filter(x => x.v12 > 0).sort((a, b) => b.v12 - a.v12);
+  const top10share = tot12 ? Math.round(top.slice(0, 10).reduce((a, x) => a + x.v12, 0) * 100 / tot12) : 0;
+  const outst = L.filter(x => x.outstanding > 0);
+  const rowOf = x => ({ title: esc(x.name), sub: `${esc(x.city || '—')} · ${esc(x.salesman || '—')} · ${x.last ? `last order ${fmtDateDMY(x.last)} (${x.daysSince} din)` : 'kabhi order nahi'}`, value: inr(x.v12) });
+  const grp = keyFn => { const g = {}; L.forEach(x => { const k = keyFn(x) || '—'; const o = g[k] = g[k] || { n: 0, buy: 0, v: 0, lost: 0, out: 0 }; o.n++; if (x.orders) o.buy++; o.v += x.v12; if (x.orders && x.daysSince > 90) o.lost++; o.out += Math.max(0, x.outstanding || 0); }); return Object.entries(g).sort((a, b) => b[1].v - a[1].v); };
+  const cityKey = x => String(x.city || '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  const byV = l => l.slice().sort((a, b) => b.v12 - a.v12);
+  wrap.innerHTML = `<div style="padding:16px">${head}
+    ${fmsRepStatGrid([
+      fmsRepStat('12 mahine ki sale', inr(tot12), { icon: '💰', sub: `${buying.filter(x => x.v12 > 0).length} dealers ne kharida · top 10 = ${top10share}%${dataStart ? ` · O2D data ${fmtDateDMY(dataStart)} se` : ''}` }),
+      fmsRepStat('Active (30 din)', active.length, { icon: '🟢', tone: 'good', drill: anaDrill('da-act', 'Active — 30 din me order', byV(active), rowOf) }),
+      fmsRepStat('Dheele (31-90 din)', slipping.length, { icon: '🟡', tone: slipping.length ? 'warn' : 'good', sub: 'inko call karo', drill: anaDrill('da-slip', 'Dheele — 31 se 90 din se order nahi', byV(slipping), rowOf) }),
+      fmsRepStat('Band (90+ din)', lost.length, { icon: '🔴', tone: lost.length ? 'bad' : 'good', sub: inr(lost.reduce((a, x) => a + x.v12, 0)) + ' ki sale thi', drill: anaDrill('da-lost', 'Band — 90+ din se order nahi', byV(lost), rowOf) }),
+      fmsRepStat('Naye', newD.length, { icon: '🆕', tone: 'good', sub: `pehla order ${fmtDateDMY(newFrom)} ke baad`, drill: anaDrill('da-new', 'Naye dealers', byV(newD), x => ({ ...rowOf(x), sub: `${esc(x.city || '—')} · pehla order ${fmtDateDMY(x.first)}` })) }),
+      fmsRepStat('Kabhi order nahi', never.length, { icon: '⚪', sub: 'Dealer Master me hai', drill: anaDrill('da-never', 'Dealer Master me hai, O2D me order nahi', never, x => ({ title: esc(x.name), sub: esc(x.city || '—') })) }),
+      fmsRepStat('Outstanding (Tally)', inr(outst.reduce((a, x) => a + x.outstanding, 0)), { icon: '🧾', tone: 'warn', drill: anaDrill('da-out', 'Outstanding — Tally', outst.slice().sort((a, b) => b.outstanding - a.outstanding), x => ({ ...rowOf(x), value: inr(x.outstanding), valueColor: x.daysSince > 60 ? 'var(--color-danger)' : '' })) })
+    ])}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('📈 Mahine ki sale', 'O2D orders (♻ replacement aur cancel bahar)', anaChartBox('daMonthChart', 240))}
+      ${fmsRepCard('👥 Mahine me kitne dealers ne kharida', '', anaChartBox('daCntChart', 240))}
+    </div>
+    ${fmsRepCard('🏆 Top dealers', '12 mahine', fmsRepTable(['#', 'Dealer', 'City', 'Salesman', 'Sale 12 mahine', 'Hissa', 'Orders', 'Last order', 'Outstanding'], top.slice(0, 25).map((x, i) => ({ cells: [i + 1, `<b>${esc(x.name)}</b>`, esc(x.city || '—'), esc(x.salesman || '—'), inr(x.v12), (tot12 ? Math.round(x.v12 * 1000 / tot12) / 10 : 0) + '%', x.orders,
+      `<span style="color:${x.daysSince > 90 ? 'var(--color-danger)' : x.daysSince > 30 ? 'var(--color-warning-text)' : 'inherit'}">${fmtDateDMY(x.last)} (${x.daysSince}d)</span>`, x.outstanding == null ? '—' : inr(x.outstanding)] })), { maxHeight: 520 }))}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('🟡 Pehle kharidte the, ab ruk gaye', '31+ din se order nahi, sale ke hisaab se', fmsRepTable(['Dealer', 'Sale 12 mahine', 'Last order', 'Salesman'], byV([...slipping, ...lost]).slice(0, 20).map(x => ({ cells: [esc(x.name), inr(x.v12), `${fmtDateDMY(x.last)} (${x.daysSince}d)`, esc(x.salesman || '—')] })), { maxHeight: 460, empty: 'Sab dealers active hain 👍' }))}
+      ${fmsRepCard('🧑‍💼 Salesman-wise', 'last order kisne liya', fmsRepTable(['Salesman', 'Dealers', 'Sale 12 mahine', 'Band 90+'], grp(x => x.orders ? x.salesman : '').filter(([k]) => k !== '—').map(([k, g]) => ({ cells: [esc(k), g.buy, inr(g.v), g.lost ? `<b style="color:var(--color-danger)">${g.lost}</b>` : '0'] })), { maxHeight: 460 }))}
+    </div>
+    ${fmsRepCard('📍 City-wise', '', fmsRepTable(['City', 'Dealers', 'Kharidne wale', 'Sale 12 mahine', 'Band 90+', 'Outstanding'], grp(cityKey).slice(0, 40).map(([k, g]) => ({ cells: [esc(k), g.n, g.buy, inr(g.v), g.lost, inr(g.out)] })), { maxHeight: 460 }))}
+  </div>`;
+  anaBars('daMonthChart', months.map(anaYmLabel), [{ label: 'Sale', data: months.map(ym => L.reduce((a, x) => a + (x.months[ym] || 0), 0)) }], { money: true });
+  anaBars('daCntChart', months.map(anaYmLabel), [{ label: 'Dealers', data: months.map(ym => L.filter(x => x.months[ym] > 0).length), color: fmsRepCssVar('--color-success') }]);
+}
+function exportDealerAnalysis() {
+  const d = dealerAna; if (!d) return;
+  const months = anaLastMonths(d.today, 12);
+  csvDownload([['Dealer', 'City', 'Salesman', 'Orders', ...months.map(anaYmLabel), 'Sale 12 mahine', 'Pehla order', 'Last order', 'Din', 'Outstanding'],
+    ...d.dealers.map(x => [x.name, x.city, x.salesman, x.orders, ...months.map(m => x.months[m] || 0), months.reduce((a, m) => a + (x.months[m] || 0), 0), x.first, x.last, x.daysSince == null ? '' : x.daysSince, x.outstanding == null ? '' : x.outstanding])],
+    `dealer-analysis-${d.today}.csv`);
+}
+
+// ── 💰 PAYMENT FOLLOW-UP ──
+const COL_AGE = [[0, 15], [16, 30], [31, 45], [46, 60], [61, 90], [91, 180], [181, 1e9]];
+function renderColAnalysis(wrap) {
+  const bills = colData.bills.filter(b => b.amount > 0), today = o2dReportsFmtDate(new Date());
+  const due = b => b.termDays != null ? b.termDays : 30;
+  const over = bills.filter(b => b.days > due(b));
+  const tot = bills.reduce((a, b) => a + b.amount, 0), sumOf = l => l.reduce((a, b) => a + b.amount, 0);
+  const wAge = tot ? Math.round(bills.reduce((a, b) => a + b.amount * b.days, 0) / tot) : 0;
+  const billRow = b => ({ title: esc(b.party), sub: `${esc(b.billRef || '')} · ${fmtDateDMY(b.billDate)} · ${b.days} din${b.salesman ? ' · ' + esc(b.salesman) : ''}`, value: inr(b.amount), valueColor: b.days > due(b) ? 'var(--color-danger)' : '' });
+  // Promise = a follow-up date given on a call. Date gone + bill still open = promise toota.
+  const prom = [];
+  bills.forEach(b => Object.values(b.acts || {}).forEach(a => { if (a.followUp) prom.push({ b, a, broken: a.followUp < today }); }));
+  const broken = prom.filter(p => p.broken);
+  const NOSM = '— (salesman nahi mila)', sm = {};
+  bills.forEach(b => { const k = b.salesman || NOSM; const o = sm[k] = sm[k] || { parties: new Set(), amt: 0, over: 0, old: 0, broken: 0 }; o.parties.add(b.party.toLowerCase()); o.amt += b.amount; if (b.days > due(b)) o.over += b.amount; if (b.days > 90) o.old += b.amount; });
+  broken.forEach(p => { const k = p.b.salesman || NOSM; if (sm[k]) sm[k].broken++; });
+  const party = {};
+  bills.forEach(b => { const k = b.party.toLowerCase(); const o = party[k] = party[k] || { name: b.party, amt: 0, n: 0, oldest: 0, sm: b.salesman || '', last: '', lastAt: '' }; o.amt += b.amount; o.n++; o.oldest = Math.max(o.oldest, b.days);
+    Object.values(b.acts || {}).forEach(a => { if (a.at && String(a.at) > o.lastAt) { o.lastAt = String(a.at); o.last = a.outcome || ''; } }); });
+  const pays = (colData.payments || []).filter(p => p.paidOn);
+  const wkOf = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return o2dReportsFmtDate(x); };
+  const weeks = []; { const t = new Date(wkOf(today) + 'T00:00:00'); for (let i = 7; i >= 0; i--) { const w = new Date(t); w.setDate(w.getDate() - i * 7); weeks.push(o2dReportsFmtDate(w)); } }
+  wrap.innerHTML = `${fmsRepStatGrid([
+      fmsRepStat('Total outstanding', inr(tot), { icon: '💰', sub: `${Object.keys(party).length} parties · ${bills.length} bill` }),
+      fmsRepStat('Time nikal gaya', inr(sumOf(over)), { icon: '⏰', tone: over.length ? 'bad' : 'good', sub: `${tot ? Math.round(sumOf(over) * 100 / tot) : 0}% · O2D payment terms (nahi to 30 din)`, drill: anaDrill('ca-over', 'Payment ka time nikal gaya', over.slice().sort((a, b) => b.amount - a.amount), billRow) }),
+      fmsRepStat('90+ din purane', inr(sumOf(bills.filter(b => b.days > 90))), { icon: '🔴', tone: 'bad', drill: anaDrill('ca-90', '90 din se purane bill', bills.filter(b => b.days > 90).sort((a, b) => b.amount - a.amount), billRow) }),
+      fmsRepStat('Average umar', wAge + ' din', { icon: '📅', sub: 'amount ke hisaab se', tone: wAge > 45 ? 'warn' : 'neutral' }),
+      fmsRepStat('Promise toote', broken.length, { icon: '💔', tone: broken.length ? 'bad' : 'good', sub: `${prom.length} follow-up date me se`, drill: anaDrill('ca-broken', 'Follow-up date nikal gayi, bill abhi bhi baaki', broken.sort((a, b) => a.a.followUp.localeCompare(b.a.followUp)), p => ({ title: esc(p.b.party), sub: `wada ${fmtDateDMY(p.a.followUp)} · ${esc(p.a.outcome || '')} ${esc(p.a.remark || '')} · ${esc(p.a.by || '')}`, value: inr(p.b.amount), valueColor: 'var(--color-danger)' })) })
+    ])}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('⏳ Kitna purana paisa', 'bill ki umar (din)', anaChartBox('caAgeChart', 230))}
+      ${fmsRepCard('💵 Har hafte jama', 'app me entry (pichhle 8 hafte)', anaChartBox('caPayChart', 230))}
+    </div>
+    ${fmsRepCard('🧑‍💼 Salesman-wise', '', fmsRepTable(['Salesman', 'Parties', 'Outstanding', 'Time nikla', '% late', '90+ din', 'Promise toote'], Object.entries(sm).sort((a, b) => b[1].amt - a[1].amt).map(([k, o]) => ({ cells: [esc(k), o.parties.size, inr(o.amt), inr(o.over), `<b style="color:${o.amt && o.over / o.amt > 0.5 ? 'var(--color-danger)' : 'inherit'}">${o.amt ? Math.round(o.over * 100 / o.amt) : 0}%</b>`, inr(o.old), o.broken] }))))}
+    ${fmsRepCard('🏢 Sabse zyada baaki', 'top 20 parties', fmsRepTable(['Party', 'Salesman', 'Outstanding', 'Bill', 'Sabse purana', 'Last call'], Object.values(party).sort((a, b) => b.amt - a.amt).slice(0, 20).map(o => ({ cells: [`<b>${esc(o.name)}</b>`, esc(o.sm || '—'), inr(o.amt), o.n, `<span style="color:${o.oldest > 90 ? 'var(--color-danger)' : 'inherit'}">${o.oldest} din</span>`, esc(o.last || '—')] })), { maxHeight: 520 }))}`;
+  anaBars('caAgeChart', COL_AGE.map(([a, b]) => b > 1e8 ? `${a}+ din` : `${a}-${b} din`), [{ label: 'Baaki', data: COL_AGE.map(([a, b]) => sumOf(bills.filter(x => x.days >= a && x.days <= b))), color: COL_AGE.map(([a]) => a > 90 ? fmsRepCssVar('--color-danger') : a > 45 ? fmsRepCssVar('--color-warning') : fmsRepCssVar('--color-primary')) }], { money: true, keepEmpty: true });
+  anaBars('caPayChart', weeks.map(w => fmtDateDMY(w).slice(0, 5)), [{ label: 'Jama', data: weeks.map(w => pays.filter(p => wkOf(p.paidOn) === w).reduce((a, p) => a + p.amount, 0)), color: fmsRepCssVar('--color-success') }], { money: true });
+}
+
+// ── 🎁 SAMPLES ──
+function renderSmpAnalysis(wrap) {
+  const all = (smpData.samples || []).filter(s => s.status !== 'Cancelled');
+  const out = all.filter(s => s.status === 'With salesman'), sold = all.filter(s => s.outcomeType === 'sold'), ret = all.filter(s => s.outcomeType === 'returned');
+  const old = out.filter(s => s.days > 15);
+  const months = anaLastMonths(o2dReportsFmtDate(new Date()), 6);
+  const by = k => { const g = {}; all.forEach(s => { const n = s[k] || '—'; const o = g[n] = g[n] || { n: 0, qty: 0, out: 0, old: 0, sold: 0, ret: 0 }; o.n++; o.qty += s.qty; if (s.status === 'With salesman') o.out += s.pendingQty; if (s.status === 'With salesman' && s.days > 15) o.old++; if (s.outcomeType === 'sold') o.sold++; if (s.outcomeType === 'returned') o.ret++; }); return Object.entries(g); };
+  const row = s => ({ title: `${esc(s.itemName)} × ${anaNum(s.qty)}`, sub: `${esc(s.salesmanName)} · ${fmtDateDMY(s.issueDate)} · ${s.days} din${s.dealerName ? ' · ' + esc(s.dealerName) : ''}`, value: esc(s.code) });
+  const settled = sold.length + ret.length;
+  wrap.innerHTML = `${fmsRepStatGrid([
+      fmsRepStat('Salesman ke paas', out.length, { icon: '🎒', sub: `${anaNum(out.reduce((a, s) => a + s.pendingQty, 0))} qty`, drill: anaDrill('sm-out', 'Abhi salesman ke paas', out.slice().sort((a, b) => b.days - a.days), row) }),
+      fmsRepStat('15 din se zyada', old.length, { icon: '⏰', tone: old.length ? 'bad' : 'good', drill: anaDrill('sm-old', '15 din se zyada salesman ke paas', old.sort((a, b) => b.days - a.days), row) }),
+      fmsRepStat('Bik gaye (bill)', sold.length, { icon: '🧾', tone: 'good', sub: settled ? `${Math.round(sold.length * 100 / settled)}% settled me se` : '' }),
+      fmsRepStat('Wapas aaye', ret.length, { icon: '↩️' }),
+      fmsRepStat('Kul diye', all.length, { icon: '🎁', sub: `${anaNum(all.reduce((a, s) => a + s.qty, 0))} qty` })
+    ])}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('📈 Mahine me diye', 'pichhle 6 mahine', anaChartBox('smMonthChart', 220))}
+      ${fmsRepCard('✅ Sample ka kya hua', '', anaChartBox('smOutChart', 220))}
+    </div>
+    ${fmsRepCard('🧑‍💼 Salesman-wise', '', fmsRepTable(['Salesman', 'Diye', 'Abhi paas (qty)', '15+ din', 'Bike', 'Wapas', 'Bikne ka %'], by('salesmanName').sort((a, b) => b[1].n - a[1].n).map(([k, o]) => ({ cells: [esc(k), o.n, anaNum(o.out), o.old ? `<b style="color:var(--color-danger)">${o.old}</b>` : 0, o.sold, o.ret, (o.sold + o.ret) ? Math.round(o.sold * 100 / (o.sold + o.ret)) + '%' : '—'] }))))}
+    ${fmsRepCard('📦 Item-wise', 'sabse zyada sample', fmsRepTable(['Item', 'Kitni baar', 'Qty', 'Abhi bahar', 'Bike', 'Wapas'], by('itemName').sort((a, b) => b[1].qty - a[1].qty).slice(0, 25).map(([k, o]) => ({ cells: [esc(k), o.n, anaNum(o.qty), anaNum(o.out), o.sold, o.ret] })), { maxHeight: 460 }))}`;
+  anaBars('smMonthChart', months.map(anaYmLabel), [{ label: 'Sample', data: months.map(ym => all.filter(s => String(s.issueDate).slice(0, 7) === ym).length) }]);
+  fmsRepDoughnut('smOutChart', ['Bike', 'Wapas', 'Salesman ke paas'], [sold.length, ret.length, out.length], [fmsRepCssVar('--color-success'), fmsRepCssVar('--color-primary'), fmsRepCssVar('--color-warning')]);
+}
+
+// ── 🏠 RENTAL ──
+let rentAnaOn = false;
+function toggleRentAnalysis() { rentAnaOn = !rentAnaOn; document.getElementById('rentAnaBtn').textContent = rentAnaOn ? '🏠 Kiraayedaar list' : '📊 Analysis'; loadRental(); }
+function renderRentAnalysis() {
+  const r = rentData, wrap = document.getElementById('rentWrap'); if (!r || !wrap) return;
+  const months = anaLastMonths(r.today, 12);
+  const st = r.units.map(u => ({ u, s: rentStatus(u) }));
+  const dueM = mo => st.reduce((a, x) => a + (x.s.dueOf[mo] || 0), 0), gotM = mo => r.payments.filter(p => p.month === mo).reduce((a, p) => a + p.amount, 0);
+  const due12 = months.reduce((a, mo) => a + dueM(mo), 0), got12 = months.reduce((a, mo) => a + gotM(mo), 0);
+  // Late = paid after the tenant's due day of that month.
+  const lateInfo = u => { const ps = r.payments.filter(p => p.unitId === u.id && /^\d{4}-\d{2}$/.test(p.month || '') && p.paidOn && (!u.startMonth || p.month >= u.startMonth)); // "Purana baaki" payments are late by nature let n = 0, days = 0;
+    ps.forEach(p => { const dd = `${p.month}-${String(Math.min(28, u.dueDay || 1)).padStart(2, '0')}`; const d = Math.round((new Date(p.paidOn) - new Date(dd)) / 86400000); if (d > 0) { n++; days += d; } });
+    return { n, avg: n ? Math.round(days / n) : 0, total: ps.length }; };
+  const prop = {};
+  st.forEach(x => { const k = x.u.property || '—'; const o = prop[k] = prop[k] || { units: 0, active: 0, got: 0, due: 0 }; o.units++; if (x.u.active) o.active++; o.due += x.s.due; o.got += r.payments.filter(p => p.unitId === x.u.id && months.includes(p.month)).reduce((a, p) => a + p.amount, 0); });
+  wrap.innerHTML = `${fmsRepStatGrid([
+      fmsRepStat('12 mahine ka banta tha', inr(due12), { icon: '🧾', sub: 'kiraya + bill' }),
+      fmsRepStat('12 mahine me aaya', inr(got12), { icon: '💰', tone: 'good', sub: due12 ? `${Math.round(got12 * 100 / due12)}% vasooli` : '' }),
+      fmsRepStat('Abhi baaki', inr(st.reduce((a, x) => a + x.s.due, 0)), { icon: '⏳', tone: 'warn', drill: anaDrill('ra-due', 'Kiraya baaki', st.filter(x => x.s.due > 0.5).sort((a, b) => b.s.due - a.s.due), x => ({ title: esc(x.u.tenant), sub: `${esc(x.u.property)} · ${x.s.late} mahine late`, value: inr(x.s.due), valueColor: 'var(--color-danger)' })) }),
+      fmsRepStat('Kiraayedaar', st.filter(x => x.u.active).length, { icon: '👥', sub: `${Object.keys(prop).length} property` })
+    ])}
+    ${fmsRepCard('📈 Mahine ka hisaab', 'banta tha vs aaya', anaChartBox('raMonthChart', 240))}
+    <div class="o2d-report-grid-2-even">
+      ${fmsRepCard('🏢 Property-wise', '12 mahine', fmsRepTable(['Property', 'Kiraayedaar', 'Aaya', 'Baaki'], Object.entries(prop).sort((a, b) => b[1].got - a[1].got).map(([k, o]) => ({ cells: [esc(k), `${o.active}/${o.units}`, inr(o.got), o.due > 0.5 ? `<b style="color:var(--color-danger)">${inr(o.due)}</b>` : '—'] }))))}
+      ${fmsRepCard('🐢 Late dene wale', 'due date ke baad payment', fmsRepTable(['Kiraayedaar', 'Property', 'Late / kul', 'Avg late', 'Baaki'], st.filter(x => x.u.active).map(x => ({ x, l: lateInfo(x.u) })).sort((a, b) => b.l.n - a.l.n || b.x.s.due - a.x.s.due).map(({ x, l }) => ({ cells: [esc(x.u.tenant), esc(x.u.property), `${l.n} / ${l.total}`, l.n ? l.avg + ' din' : '—', x.s.due > 0.5 ? inr(x.s.due) : '—'] })), { maxHeight: 420 }))}
+    </div>`;
+  anaBars('raMonthChart', months.map(anaYmLabel), [{ label: 'Banta tha', data: months.map(dueM), color: fmsRepCssVar('--gray-400') }, { label: 'Aaya', data: months.map(gotM), color: fmsRepCssVar('--color-success') }], { money: true });
+}
 
 // ══════════════════════════════════════════════════════
 // SALES SCHEDULE (client, 2026-10-12) — the manager plans each salesman's
