@@ -7748,6 +7748,7 @@ const PAGE_ACCESS_GROUPS = [
     { key: 'vendor-bin', label: 'Vendor Bin — Replacement / Vendor Ledger wale ko pehle se' },
     { key: 'stock', label: 'Stock' },
     { key: 'stock-merge', label: 'Stock (IMS) — duplicate product 🔀 Merge (edit / delete sirf Admin)' },
+    { key: 'stock-physical', label: 'Stock (IMS) — 🔢 Physical stock update (ginti bharke stock theek karein)' },
   ]},
   { label: 'Reports', locked: false, pages: [
     { key: 'md-summary', label: 'MD Summary (attendance, tasks, sales, service… ek page par)' },
@@ -17736,7 +17737,7 @@ async function deletePriceListItem(id, name) {
 // all of this too, this is just to avoid showing controls that'd 403).
 // ══════════════════════════════════════════════════════
 let stockItems = [];
-let stockCanEdit = false, stockCanMerge = false;
+let stockCanEdit = false, stockCanMerge = false, stockCanPhysical = false;
 let stockLoaded = false;
 let stockSearchQ = '';
 let stockTab = 'register'; // 'register' | 'report'
@@ -17776,6 +17777,7 @@ async function loadStock(force) {
   stockItems = (r && r.items) || [];
   stockCanEdit = !!(r && r.canEdit);
   stockCanMerge = !!(r && (r.canMerge || r.canEdit));
+  stockCanPhysical = !!(r && (r.canPhysical || r.canEdit));
   stockLoaded = true;
 }
 
@@ -17855,10 +17857,76 @@ function renderStockGrid() {
       <button class="btn btn-outline" onclick="loadStock(true).then(renderStockGrid)">🔄 Refresh</button>
       <button class="btn btn-outline" onclick="exportStockReport()">⬇ Excel</button>
       <div style="display:flex;gap:6px;width:100%">${[['finished', '📦 Finished Goods'], ['spare', '🔧 Spare Parts']].map(([k, l]) => `<button class="btn btn-sm ${stockCat === k ? 'btn-primary' : 'btn-outline'}" onclick="stockCat='${k}';renderStockGrid()">${l} <b style="margin-left:4px">${stockItems.filter(it => (it.category === 'spare' ? 'spare' : 'finished') === k).length}</b></button>`).join('')}</div>
-      ${stockCanMerge ? `<button class="btn btn-outline" onclick="openStockDupes()" title="Ek hi product do baar bana ho to yahan dikhega">🔀 Duplicate dhundo</button>` : ''}${stockCanEdit ? `<button class="btn btn-primary" onclick="openAddStockModal()">+ Add Item</button>` : ''}
+      ${stockCanMerge ? `<button class="btn btn-outline" onclick="openStockDupes()" title="Ek hi product do baar bana ho to yahan dikhega">🔀 Duplicate dhundo</button>` : ''}${stockCanPhysical ? `<button class="btn btn-outline" onclick="openStockPhysical()" title="Godown me gin ke asli stock bharein — system ka stock usi par set ho jayega">🔢 Physical Stock</button>` : ''}${stockCanEdit ? `<button class="btn btn-primary" onclick="openAddStockModal()">+ Add Item</button>` : ''}
     </div>
     <div id="stockGridRows"></div>`;
   renderStockGridRows();
+}
+// 🔢 Physical stock update (client 2026-12-07) — Admin or the 'stock-physical' Access tick. Type the counted qty
+// for any items; on Save the system stock becomes that and the difference shows as an IN / OUT "Physical ginti" entry.
+let stockPhy = {}, stockPhyQ = '';
+function openStockPhysical() {
+  stockPhy = {}; stockPhyQ = '';
+  vrlModal('stockPhyModal', `${scotModalHead('stockPhyModal', '🔢 Physical Stock update')}
+    <div style="font-size:12px;color:var(--gray-500);margin-bottom:10px">Godown me gin ke jo asli qty hai wo bharein — sirf jin items ki ginti ki hai. Save par system ka stock usi par set ho jayega; farak <b>Daily Register</b> aur item history me "🔢 Physical ginti" ke naam se dikhega.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div style="min-width:150px"><label style="font-size:11.5px;font-weight:700">Ginti ki date</label><input type="date" id="spDate" value="${stockTodayYmd()}" max="${stockTodayYmd()}" style="${VRL_IN}"/></div>
+      <div style="flex:1;min-width:200px"><label style="font-size:11.5px;font-weight:700">Remark (optional)</label><input id="spRemark" maxlength="300" placeholder="jaise: December stock taking" style="${VRL_IN}"/></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+      <input id="spSearch" placeholder="🔍 Item code / naam" oninput="stockPhyQ=this.value;renderStockPhyRows()" style="${VRL_IN};flex:1;min-width:200px;width:auto"/>
+      ${[['finished', '📦 Finished'], ['spare', '🔧 Spare']].map(([k, l]) => `<button class="btn btn-sm ${stockCat === k ? 'btn-primary' : 'btn-outline'}" data-spcat="${k}" onclick="stockCat='${k}';document.querySelectorAll('[data-spcat]').forEach(b=>b.className='btn btn-sm '+(b.dataset.spcat===stockCat?'btn-primary':'btn-outline'));renderStockPhyRows()">${l}</button>`).join('')}
+    </div>
+    <div id="spRows" style="max-height:50vh;overflow:auto;border:1px solid var(--gray-200);border-radius:10px"></div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:10px"><div id="spSum" style="font-size:12.5px;color:var(--gray-600);margin-right:auto"></div>
+      <button class="btn btn-primary" id="spSave" onclick="saveStockPhysical(this)">💾 Save</button></div>`, 820);
+  const md = document.querySelector('#stockPhyModal .modal'); if (md) md.style.width = 'min(820px, 96vw)';
+  renderStockPhyRows();
+}
+function renderStockPhyRows() {
+  const box = document.getElementById('spRows'); if (!box) return;
+  const q = stockPhyQ.trim().toLowerCase();
+  const list = stockItems.filter(stockInCat).filter(it => !q || it.item_code.toLowerCase().includes(q) || it.description.toLowerCase().includes(q)).slice(0, 300);
+  const th = 'padding:6px 8px;font-size:10.5px;font-weight:800;text-transform:uppercase;color:var(--gray-500);background:var(--gray-50);text-align:left;position:sticky;top:0;z-index:1';
+  const td = 'padding:5px 8px;border-top:1px solid var(--gray-100);font-size:12.5px';
+  box.innerHTML = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">Code</th><th style="${th}">Item</th><th style="${th};text-align:right">System</th><th style="${th};text-align:right">Physical</th><th style="${th};text-align:right">Farak</th></tr></thead><tbody>
+    ${list.map(it => { const v = stockPhy[it.item_code]; return `<tr><td style="${td};white-space:nowrap;color:var(--gray-500)">${esc(it.item_code)}</td><td style="${td}">${esc(it.description)}</td>
+      <td style="${td};text-align:right;white-space:nowrap">${Number(it.current_stock).toLocaleString('en-IN')} ${esc(it.uom || '')}</td>
+      <td style="${td};text-align:right"><input type="number" min="0" step="any" value="${v == null ? '' : v}" data-code="${esc(it.item_code)}" oninput="stockPhyInput(this)" style="width:90px;padding:5px 7px;border:1.5px solid var(--gray-200);border-radius:7px;text-align:right;font-size:12.5px;background:var(--surface);color:var(--gray-900)"/></td>
+      <td style="${td};text-align:right;font-weight:700" id="spd_${esc(it.item_code).replace(/[^A-Za-z0-9_-]/g, '_')}">${stockPhyDiffHtml(it, v)}</td></tr>`; }).join('') || `<tr><td colspan="5" style="${td};text-align:center;color:var(--gray-400)">Koi item nahi</td></tr>`}</tbody></table>`;
+  stockPhySum();
+}
+function stockPhyDiffHtml(it, v) {
+  if (v == null || v === '') return '';
+  const d = Math.round((Number(v) - Number(it.current_stock)) * 100) / 100;
+  return d === 0 ? '<span style="color:var(--color-success-text)">✓ same</span>' : `<span style="color:${d > 0 ? 'var(--color-success-text)' : 'var(--color-danger)'}">${d > 0 ? '+' : ''}${d.toLocaleString('en-IN')}</span>`;
+}
+function stockPhyInput(el) {
+  const code = el.dataset.code, it = stockItems.find(x => x.item_code === code); if (!it) return;
+  if (el.value === '') delete stockPhy[code]; else stockPhy[code] = el.value;
+  const cell = document.getElementById('spd_' + esc(code).replace(/[^A-Za-z0-9_-]/g, '_')); if (cell) cell.innerHTML = stockPhyDiffHtml(it, stockPhy[code]);
+  stockPhySum();
+}
+function stockPhySum() {
+  const el = document.getElementById('spSum'); if (!el) return;
+  const codes = Object.keys(stockPhy), changed = codes.filter(c => { const it = stockItems.find(x => x.item_code === c); return it && Math.round((Number(stockPhy[c]) - Number(it.current_stock)) * 100) !== 0; });
+  el.innerHTML = codes.length ? `<b>${codes.length}</b> item ki ginti bhari · <b>${changed.length}</b> me farak` : 'Abhi koi ginti nahi bhari';
+}
+async function saveStockPhysical(btn) {
+  const codes = Object.keys(stockPhy);
+  if (!codes.length) { showToast('Pehle kisi item ki physical qty bharein', 'error'); return; }
+  if (codes.some(c => !(Number(stockPhy[c]) >= 0))) { showToast('Qty 0 ya usse zyada honi chahiye', 'error'); return; }
+  const date = document.getElementById('spDate').value;
+  if (!date) { showToast('Ginti ki date chunein', 'error'); return; }
+  const changed = codes.filter(c => { const it = stockItems.find(x => x.item_code === c); return it && Math.round((Number(stockPhy[c]) - Number(it.current_stock)) * 100) !== 0; }).length;
+  if (!(await uiConfirm(`${codes.length} item ka stock physical ginti par set hoga (${changed} me farak). Pakka?`))) return;
+  btn.disabled = true;
+  const r = await api('/api/stock/physical', 'POST', { date, remark: document.getElementById('spRemark').value, counts: codes.map(code => ({ code, qty: stockPhy[code] })) });
+  btn.disabled = false;
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  showToast(`✅ Stock update ho gaya — ${r.changed} item me farak tha`);
+  closeModal('stockPhyModal');
+  await loadStock(true); renderStockGrid();
 }
 // Stock exports (client 2026-10-24): the report (what the search shows) and the register.
 function exportStockReport() {
@@ -17962,6 +18030,7 @@ const STOCK_SOURCE_BADGE = {
   purchase: { label: 'Purchase FMS', color: '#7c3aed' },
   o2d: { label: 'Sales (O2D)', color: '#0369a1' },
   sample: { label: '🎁 Sample', color: '#b45309' },
+  physical: { label: '🔢 Physical ginti', color: '#0f766e' },
   manual: { label: 'Manual', color: 'var(--gray-500)' }
 };
 

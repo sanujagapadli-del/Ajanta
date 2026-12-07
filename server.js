@@ -681,6 +681,8 @@ const RESTRICTABLE_PAGES = ['asmp', 'mis', 'users', 'records', 'service-fms', 'o
   'repl-edit',
   // Stock (IMS) — duplicate item ko sahi item me 🔀 Merge, bina Admin ke (client 2026-11-28).
   'stock-merge',
+  // Stock (IMS) — 🔢 Physical stock update (ginti se stock theek), bina Admin ke (client 2026-12-07: Niranjan).
+  'stock-physical',
   // Ajanta Sahayak help panel (2026-12-03) — read from the raw grant in sahayakAllowed, so admins don't get it by role.
   'sahayak'];
 // page_access of the signed-in user: read by requireAuth already, else one query.
@@ -8026,6 +8028,8 @@ function canEditStock(req) {
 }
 // 🔀 Merge duplicates: Admin, or the 'stock-merge' Access tick (client 2026-11-28).
 async function canMergeStock(req) { return canEditStock(req) || await hasPageGrant(req, 'stock-merge'); }
+// 🔢 Physical stock update: Admin, or the 'stock-physical' Access tick (client 2026-12-07).
+async function canPhysicalStock(req) { return canEditStock(req) || await hasPageGrant(req, 'stock-physical'); }
 async function canAccessStock(req) {
   if (canEditStock(req)) return true;
   const [rows] = await db.query('SELECT page_access FROM users WHERE id=?', [req.session.userId]);
@@ -8064,7 +8068,7 @@ app.get('/api/stock', requireAuth, async (req, res) => {
     const [rows] = await withStockTable(() => db.query(sql, params));
     // Turn ratio (client 2026-11-05: "IMS turn ratio") — last 90 days: OUT ÷ average stock, and days of stock left.
     const [mv] = await db.query(`SELECT item_code, SUM(CASE WHEN direction='OUT' THEN quantity ELSE 0 END) AS outq, SUM(CASE WHEN direction='IN' THEN quantity ELSE 0 END) AS inq
-      FROM ajanta_stock_transactions WHERE status<>'Cancelled' AND applied=1 AND txn_date >= DATE_SUB(CURDATE(), INTERVAL 89 DAY) GROUP BY item_code`).catch(() => [[]]);
+      FROM ajanta_stock_transactions WHERE status<>'Cancelled' AND applied=1 AND source<>'physical' AND txn_date >= DATE_SUB(CURDATE(), INTERVAL 89 DAY) GROUP BY item_code`).catch(() => [[]]);
     const mvBy = Object.fromEntries(mv.map(m => [m.item_code, m]));
     rows.forEach(it => {
       const m = mvBy[it.item_code] || { outq: 0, inq: 0 };
@@ -8074,7 +8078,7 @@ app.get('/api/stock', requireAuth, async (req, res) => {
       it.turn = out > 0 && avg > 0 ? Math.round(out * 10 / avg) / 10 : (out > 0 ? null : 0);
       it.daysCover = out > 0 ? Math.round(Math.max(0, cur) / (out / 90)) : null;
     });
-    res.json({ items: rows, canEdit: canEditStock(req), canMerge: await canMergeStock(req) });
+    res.json({ items: rows, canEdit: canEditStock(req), canMerge: await canMergeStock(req), canPhysical: await canPhysicalStock(req) });
   } catch (err) { sendServerError(res, err); }
 });
 
@@ -8196,6 +8200,45 @@ app.post('/api/stock/merge', requireAuth, async (req, res) => {
       [a.item_code, a.description, b.item_code, b.description, Number(a.current_stock) || 0, t.affectedRows, JSON.stringify(aliasKeys), JSON.stringify(a), req.session.name || '']);
     await conn.commit();
     res.json({ success: true, movedTxns: t.affectedRows, movedStock: Number(a.current_stock) || 0, into: b.item_code });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    sendServerError(res, err);
+  } finally { if (conn) conn.release(); }
+});
+
+// 🔢 Physical stock update (client 2026-12-07: "phy stock update krne ka button — admin and Niranjan, Access page se control").
+// The counted qty becomes the item's stock; the difference is booked as an IN / OUT entry (source 'physical') so the
+// item's history, the Daily Register and stock-on-a-date reports stay right. Cancelling that entry undoes it.
+app.post('/api/stock/physical', requireAuth, async (req, res) => {
+  if (!(await canPhysicalStock(req))) return res.status(403).json({ error: 'Physical stock sirf Admin (ya Users → Access me "Physical stock" wala) bhar sakta hai' });
+  const b = req.body || {};
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : null;
+  if (!date) return res.status(400).json({ error: 'Ginti ki date chahiye' });
+  const counts = (Array.isArray(b.counts) ? b.counts : []).map(c => ({ code: String((c && c.code) || '').trim(), qty: c && c.qty !== '' && c.qty != null ? Number(c.qty) : NaN }))
+    .filter(c => c.code);
+  if (!counts.length) return res.status(400).json({ error: 'Kam se kam ek item ki ginti bharein' });
+  if (counts.some(c => !Number.isFinite(c.qty) || c.qty < 0)) return res.status(400).json({ error: 'Physical qty 0 ya usse zyada number honi chahiye' });
+  if (new Set(counts.map(c => c.code)).size !== counts.length) return res.status(400).json({ error: 'Ek item do baar hai' });
+  const remark = String(b.remark || '').trim().slice(0, 300);
+  let conn;
+  try {
+    await ensureStockTxnSchema();
+    conn = await db.getConnection();
+    await conn.beginTransaction();
+    const out = [];
+    for (const c of counts) {
+      const [[it]] = await conn.query('SELECT item_code, description, uom, current_stock FROM ajanta_stock_items WHERE item_code=? FOR UPDATE', [c.code]);
+      if (!it) { await conn.rollback(); return res.status(404).json({ error: `Item ${c.code} nahi mila — refresh karein` }); }
+      const sys = Number(it.current_stock) || 0, diff = Math.round((c.qty - sys) * 100) / 100;
+      if (diff !== 0) {
+        await conn.query(`INSERT INTO ajanta_stock_transactions (txn_date, direction, item_code, item_name, quantity, uom, remarks, created_by, source) VALUES (?,?,?,?,?,?,?,?, 'physical')`,
+          [date, diff > 0 ? 'IN' : 'OUT', it.item_code, it.description, Math.abs(diff), it.uom, `Physical count ${c.qty} (system ${sys})${remark ? ' — ' + remark : ''}`.slice(0, 500), req.session.name || '']);
+        await conn.query('UPDATE ajanta_stock_items SET current_stock=?, as_of_date=? WHERE item_code=?', [c.qty, date, it.item_code]);
+      } else await conn.query('UPDATE ajanta_stock_items SET as_of_date=? WHERE item_code=?', [date, it.item_code]);
+      out.push({ code: it.item_code, system: sys, physical: c.qty, diff });
+    }
+    await conn.commit();
+    res.json({ success: true, items: out, changed: out.filter(x => x.diff !== 0).length });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     sendServerError(res, err);
