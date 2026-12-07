@@ -31349,7 +31349,6 @@ const gpCanNp = () => !gpSalesOnly() && canForm('net-profit');
 // shown for reference only — the client confirmed it's already entered in
 // Tally's expenses, so deducting it again would count it twice. ──
 let npData = null, npOpenGroup = '';
-// ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
 // ── 🏦 Capital Employed (client video 2026-12-05 — step 1 of ROCE, the return % comes next):
 // stock value + spares value + debtors + bank balances + cash in hand − creditors. Tally balances as on the last sync;
 // stock = IMS current stock × cost rate (typed rate / latest PO). Admin only (bank + cash balances). ──
@@ -31364,6 +31363,16 @@ async function loadCapitalEmployed() {
   renderCapitalEmployed();
 }
 function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
+async function ceSaveCash(btn, clear) {
+  const inp = document.getElementById('ceCashInp'), v = clear ? '' : (inp ? inp.value.trim() : '');
+  if (!clear && !(v !== '' && Number(v) >= 0)) { showToast('Cash in hand ka amount daalein', 'error'); return; }
+  if (btn) btn.disabled = true;
+  const r = await api('/api/reports/capital-employed/cash', 'PUT', { amount: v });
+  if (btn) btn.disabled = false;
+  if (r.error) { showToast(r.error, 'error'); return; }
+  showToast(clear ? 'Ab Tally ka Cash lagega' : '✅ Cash in hand saved');
+  loadCapitalEmployed();
+}
 function ceRateEdit(inp) {
   const v = inp.value.trim();
   if (v === '') delete ceRateDraft[inp.dataset.item]; else ceRateDraft[inp.dataset.item] = v;
@@ -31410,7 +31419,12 @@ function renderCapitalEmployed() {
       ${line('spare', '+', '🔧 Value of Spares', t.spares, `Stock Report me 🔧 Spare wale items · ${d.stock.spare.items.length + d.stock.spare.noRate.length} items${d.stock.spare.noRate.length ? ` · ⚠️ ${d.stock.spare.noRate.length} ki rate nahi` : ''}`, () => stockTable(d.stock.spare))}
       ${line('debtors', '+', '🏪 Debtors', t.debtors, `Tally Sundry Debtors · ${d.tally.debtors.length} parties (advance wale minus)`, () => ledgerTable(d.tally.debtors))}
       ${line('bank', '+', '🏦 Bank Balances', t.bank, esc(banks || 'Tally Bank Accounts'), () => ledgerTable(d.tally.bank))}
-      ${line('cash', '+', '💵 Cash in Hand', t.cash, 'Tally Cash-in-Hand', () => ledgerTable(d.tally.cash))}
+      ${line('cash', '+', '💵 Cash in Hand', t.cash, t.cashManual ? `✍️ Aapka daala hua — ${esc(t.cashManual.by || '')} ${esc(t.cashManual.at || '')} · Tally me ${gpInr(t.tallyCash)} · badalne ke liye click` : `Tally Cash-in-Hand · apna amount daalne ke liye click`, () => `
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="ceCashInp" type="number" min="0" step="1" value="${t.cashManual ? esc(String(t.cashManual.amount)) : ''}" placeholder="Cash in hand ₹" onkeydown="if(event.key==='Enter')ceSaveCash()" style="width:170px;padding:8px 10px;border:1.5px solid var(--gray-200);border-radius:9px;font-size:14px;text-align:right;background:var(--surface);color:var(--gray-900)"/>
+          <button class="btn btn-green btn-sm" onclick="ceSaveCash(this)">💾 Save</button>
+          ${t.cashManual ? `<button class="btn btn-outline btn-sm" onclick="ceSaveCash(this, true)">↩ Tally wala lo</button>` : ''}
+          <span style="font-size:11.5px;color:var(--gray-500)">Tally Cash ledger: ${gpInr(t.tallyCash)}</span></div>`)}
       ${line('creditors', '−', '🏭 Creditors', t.creditors, `Tally Sundry Creditors — market ko dena hai · ${d.tally.creditors.length} parties (advance diya wale minus)`, () => ledgerTable(d.tally.creditors))}
       <div style="display:flex;align-items:center;gap:10px;padding:16px;border-top:2px solid var(--gray-200);background:var(--color-primary-light)">
         <span style="width:22px;font-size:18px;font-weight:900;color:var(--color-primary)">=</span>
@@ -31431,6 +31445,7 @@ function exportCapitalEmployed() {
   a.download = `Capital_Employed_${d.asOf}.csv`; a.click();
 }
 // Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
+// ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
 // Sundays have no expense (off). Dates = the page's From–To picker.
 let dnpSet = null;
 async function loadDailyNp() {
@@ -31881,9 +31896,9 @@ async function loadGrossProfit() {
   if (gpView === 'salesman') return loadSalesmanPl();
   if (gpView === 'np') return loadNetProfit();
   if (gpView === 'dnp') return loadDailyNp();
-  const out = document.getElementById('gpResults');
   if (gpView === 'ce') { if (ME && ME.role === 'admin') return loadCapitalEmployed(); gpView = 'product'; }
   out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
+  const out = document.getElementById('gpResults');
   const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
   if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
   if (!d || d.error) { out.innerHTML = `<div class="empty" style="background:var(--surface);border-radius:14px;border:1px solid var(--color-danger-border);color:var(--color-danger)">⚠️ ${esc((d && d.error) || 'Failed')}</div>`; return; }
@@ -31980,26 +31995,32 @@ function renderGrossProfit() {
         <td style="${td};color:var(--gray-600)">${gpInr(p.cost)}</td>
         <td style="${td};font-weight:900;color:${p.gp == null ? 'var(--gray-300)' : p.gp >= 0 ? 'var(--color-success-text)' : 'var(--color-danger)'}">${gpInr(p.gp)}</td>
         <td style="${td};text-align:center">${gpPctPill(p.gpPct)}</td><td style="${td};color:var(--gray-600)">${p.stockEnd == null ? '—' : p.stockEnd.toLocaleString('en-IN')}</td><td style="${td};font-weight:700" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">${p.itr == null ? '—' : p.itr}</td></tr>`;
-    const groups = {};
-    d.products.filter(p => !q || p.item.toLowerCase().includes(q) || gpBaseName(p.item).toLowerCase().includes(q)).forEach(p => {
-      const k = gpBaseName(p.item).toLowerCase();
-      const g = groups[k] = groups[k] || { item: gpBaseName(p.item), variants: [], qty: 0, sales: 0, cost: 0, costedSales: 0, anyCost: false, noCost: false };
-      g.variants.push(p); g.qty += p.qty; g.sales += p.sales;
+    // One row = same name without colour OR same stock item (client video 2026-12-05: "Roto grill" and "Ajanta Cabin Fan
+    // Ceiling 12" Roto Grill ABS" merged / linked in Stock to one item but still two rows here). Union of both keys.
+    const groups = {}, list = d.products.filter(p => !q || p.item.toLowerCase().includes(q) || gpBaseName(p.item).toLowerCase().includes(q));
+    const parent = {}, find = x => { while (parent[x] !== x) x = parent[x] = parent[parent[x]]; return x; };
+    const join = (a, b) => { [a, b].forEach(x => { if (!(x in parent)) parent[x] = x; }); parent[find(a)] = find(b); };
+    list.forEach(p => { const nk = 'n:' + gpBaseName(p.item).toLowerCase(); join(nk, nk); if (p.stockCode) join(nk, 's:' + p.stockCode); });
+    list.forEach(p => {
+      const k = find('n:' + gpBaseName(p.item).toLowerCase());
+      const g = groups[k] = groups[k] || { item: gpBaseName(p.item), variants: [], qty: 0, sales: 0, cost: 0, costedSales: 0, anyCost: false, noCost: false, bases: new Set() };
+      g.variants.push(p); g.qty += p.qty; g.sales += p.sales; g.bases.add(gpBaseName(p.item).toLowerCase());
       if (p.cost != null && p.costRate != null) { g.cost += p.cost; g.costedSales += p.sales; g.anyCost = true; } else g.noCost = true;
     });
     let rows = Object.values(groups).map(g => {
       if (g.variants.length === 1) return Object.assign({}, g.variants[0], { variants: g.variants, single: true });
       const gp = g.anyCost ? g.costedSales - g.cost : null;
       const rates = [...new Set(g.variants.map(v => v.costRate).filter(v => v != null))];
-      return { item: g.item, variants: g.variants.sort((a, b) => b.sales - a.sales), qty: Math.round(g.qty * 100) / 100, sales: g.sales, avgRate: g.qty ? g.sales / g.qty : null,
+      g.variants.sort((a, b) => b.sales - a.sales);
+      return { item: g.bases.size > 1 ? gpBaseName(g.variants[0].item) : g.item, names: g.bases.size > 1, variants: g.variants.sort((a, b) => b.sales - a.sales), qty: Math.round(g.qty * 100) / 100, sales: g.sales, avgRate: g.qty ? g.sales / g.qty : null,
         costRate: rates.length === 1 ? rates[0] : null, mixedRate: rates.length > 1, cost: g.anyCost ? g.cost : null, gp,
         gpPct: gp == null || !g.costedSales ? null : Math.round(gp * 1000 / g.costedSales) / 10, partCost: g.anyCost && g.noCost, ...gpItrOf(g.variants) };
     });
-    rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
     // "Bina laagat wale" filter left on while every product now has a cost hid the whole list,
     // and its toggle link only shows when something is uncosted (client video 2026-12-05) — so drop it.
     if (gpOnlyNoCost && !d.products.some(p => p.costRate == null)) gpOnlyNoCost = false;
     const page = rows.slice(0, gpShown);
+    rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
     table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
       <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
       <tbody>${page.map((p, i) => {
@@ -32007,7 +32028,7 @@ function renderGrossProfit() {
         const open = gpOpenProduct === p.item;
         return `<tr style="background:${open ? 'var(--color-primary-light)' : i % 2 ? 'var(--surface-alt)' : 'var(--surface)'};cursor:pointer" onclick="gpOpenProduct=gpOpenProduct===this.dataset.p?'':this.dataset.p;renderGrossProfit()" data-p="${esc(p.item)}">
           <td style="${td};text-align:center">${rank(i)}</td>
-          <td style="${td};text-align:left;white-space:normal;min-width:220px"><b style="color:var(--gray-900)">${esc(p.item)}</b> <span style="font-size:11px;color:var(--color-primary)">${open ? '▾' : '▸'} ${p.variants.length} colour</span>${p.partCost ? '<div style="font-size:10.5px;color:var(--color-warning-text)">kuch colour ki cost nahi</div>' : ''}</td>
+          <td style="${td};text-align:left;white-space:normal;min-width:220px"><b style="color:var(--gray-900)">${esc(p.item)}</b> <span style="font-size:11px;color:var(--color-primary)">${open ? '▾' : '▸'} ${p.variants.length} ${p.names ? 'naam (ek stock item)' : 'colour'}</span>${p.partCost ? '<div style="font-size:10.5px;color:var(--color-warning-text)">kuch colour ki cost nahi</div>' : ''}</td>
           <td style="${td}">${p.qty.toLocaleString('en-IN')}</td><td style="${td};font-weight:700">${gpInr(p.sales)}</td><td style="${td};color:var(--gray-600)">${gpInr(p.avgRate)}</td>
           <td style="${td}">${p.mixedRate ? '<span style="font-size:11px;color:var(--gray-500)">alag-alag</span>' : gpInr(p.costRate)}</td><td style="${td};color:var(--gray-600)">${gpInr(p.cost)}</td>
           <td style="${td};font-weight:900;color:${p.gp == null ? 'var(--gray-300)' : p.gp >= 0 ? 'var(--color-success-text)' : 'var(--color-danger)'}">${gpInr(p.gp)}</td>
@@ -32070,9 +32091,9 @@ function renderGrossProfit() {
 }
 function exportGrossProfit() {
   if (gpView === 'dnp') return exportDailyNp();
-  if (gpView === 'salesman') return exportSalesmanPl();
   if (gpView === 'ce') return exportCapitalEmployed();
   if (gpView === 'np') return exportNetProfit();
+  if (gpView === 'salesman') return exportSalesmanPl();
   if (!gpData) return;
   const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = gpView === 'product'

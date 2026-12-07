@@ -16671,6 +16671,18 @@ app.put('/api/reports/daily-np-setting', requireAuth, requireAdmin, async (req, 
 // + cash in hand − creditors. Tally figures = LedgerBalances closing balance by the ledger's group (LedgerGroups).
 // Stock / spares = IMS current stock × cost rate of the item — the GP rate: a typed rate unless a newer PO came,
 // else the latest PO Final Rate (bina GST). Items with no rate are listed (value 0). Admin only — bank / cash balances.
+const CE_CASH_KEY = 'capital_employed_cash';
+app.put('/api/reports/capital-employed/cash', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const raw = req.body && req.body.amount;
+    if (raw === '' || raw == null) { await setAppSetting(CE_CASH_KEY, ''); return res.json({ success: true, cleared: true }); }
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1e11) return res.status(400).json({ error: 'Cash in hand sahi amount daalein' });
+    const [[now]] = await db.query("SELECT DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i') AS t");
+    await setAppSetting(CE_CASH_KEY, JSON.stringify({ amount: Math.round(amount), by: req.session.name || '', at: now.t }));
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
 app.get('/api/reports/capital-employed', requireAuth, requireAdmin, async (req, res) => {
   try {
     const today = toIsoDate(new Date(Date.now() + 330 * 60000));
@@ -16710,7 +16722,11 @@ app.get('/api/reports/capital-employed', requireAuth, requireAdmin, async (req, 
       s.value += row.value; s.items.push(row);
     });
     Object.values(stock).forEach(s => { s.items.sort((a, b) => b.value - a.value); s.noRate.sort((a, b) => b.qty - a.qty); s.value = Math.round(s.value); });
-    const t = { stock: stock.finished.value, spares: stock.spare.value, debtors: sum(tally.debtors), bank: sum(tally.bank), cash: sum(tally.cash), creditors: -sum(tally.creditors) };
+    // Cash in hand is typed by the owner and stays editable (client voice note 2026-12-05) — Tally's Cash ledger shown for reference.
+    let cashSet = null;
+    try { cashSet = JSON.parse((await getAppSetting(CE_CASH_KEY)) || 'null'); } catch (e) { cashSet = null; }
+    const tallyCash = sum(tally.cash);
+    const t = { stock: stock.finished.value, spares: stock.spare.value, debtors: sum(tally.debtors), bank: sum(tally.bank), cash: cashSet && cashSet.amount != null ? Number(cashSet.amount) : tallyCash, tallyCash, cashManual: cashSet, creditors: -sum(tally.creditors) };
     t.capital = t.stock + t.spares + t.debtors + t.bank + t.cash - t.creditors;
     res.json({ totals: t, stock, tally, syncedAt, groupsSynced: groups.found, asOf: today });
   } catch (err) { sendServerError(res, err); }
