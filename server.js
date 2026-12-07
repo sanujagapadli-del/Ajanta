@@ -2600,6 +2600,32 @@ app.get('/api/attendance/history', requireAuth, async (req, res) => {
   } catch (err) { sendServerError(res, err); }
 });
 
+// 📊 Attendance analysis (client video 2026-12-07: "ghanton ke hisaab se — kitne ghante aa rahe hain, kaun har
+// Monday late aa raha hai"). Per employee for [from, to]: present / absent / leave (same count as MIS), late days
+// (in after mis_late_after, default 10:00) and late by weekday, average in / out time, hours worked (punch-out
+// days only), days without punch-out. Day rows go to the page, which works out the short-day count etc. Admin only.
+app.get('/api/attendance/analysis', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { from, to } = req.query;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '') || from > to) return res.status(400).json({ error: 'Sahi From / To date chunein' });
+    const employee = req.query.employee && req.query.employee !== 'all' ? parseInt(req.query.employee, 10) : null;
+    // All staff (admins left out like the not-punched alert) — or the one person picked, even an admin.
+    const [users] = await db.query(`SELECT id, name, department FROM users WHERE is_active=1 AND ${employee ? 'id=?' : "(role IS NULL OR role NOT IN ('admin','vendor'))"} ORDER BY name`, employee ? [employee] : []);
+    if (!users.length) return res.json({ from, to, lateAfter: await misLateAfter(), users: [], days: [] });
+    const ids = users.map(u => u.id);
+    const [summary, [days], [[{ today }]]] = await Promise.all([
+      misAttendanceAndKm(ids, from, to),
+      withAttendanceTables(() => db.query(`SELECT user_id AS u, DATE_FORMAT(date,'%Y-%m-%d') AS d, TIME_FORMAT(time_in,'%H:%i') AS tin, TIME_FORMAT(time_out,'%H:%i') AS tout,
+        CASE WHEN time_out IS NOT NULL AND time_out > time_in THEN TIMESTAMPDIFF(MINUTE, time_in, time_out) END AS mins
+        FROM attendance WHERE time_in IS NOT NULL AND date BETWEEN ? AND ? AND user_id IN (?) ORDER BY date`, [from, to, ids])),
+      db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today")
+    ]);
+    res.json({ from, to, today, lateAfter: summary.lateAfter,
+      users: users.map(u => ({ id: u.id, name: u.name, department: u.department || '', att: summary.attendance[u.id] || null })),
+      days: days.map(x => ({ u: x.u, d: x.d, tin: x.tin, tout: x.tout || '', mins: x.mins == null ? null : Number(x.mins) })) });
+  } catch (err) { sendServerError(res, err); }
+});
+
 // Delete a whole day's attendance row — admin-only, e.g. to correct a wrong punch.
 app.delete('/api/attendance/:id', requireAuth, requireAdmin, async (req, res) => {
   try {

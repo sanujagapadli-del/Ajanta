@@ -2187,6 +2187,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
           </select>
         </div>
         <div><button class="btn btn-primary" onclick="loadAttendanceHistory()">Show</button></div>
+        <div id="attnAnaWrap" style="display:none"><button class="btn btn-outline" onclick="loadAttnAnalysis()" title="Kitne ghante, kaun kab late — is date range ka">📊 Analysis</button></div>
       </div>
       <div id="attnHistoryResults">
         <div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:12px;border:1px solid var(--gray-200);">Loading…</div>
@@ -9256,7 +9257,7 @@ function deleteEmployeeDoc(id) {
 
 async function loadAttendancePage() {
   const isAdmin = ME.role === 'admin';
-  ['attnEmpWrap', 'attnLeaveEmpWrap', 'attnLeaveStatusWrap', 'attnKmEmpWrap'].forEach(id => {
+  ['attnEmpWrap', 'attnAnaWrap', 'attnLeaveEmpWrap', 'attnLeaveStatusWrap', 'attnKmEmpWrap'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = isAdmin ? '' : 'none';
   });
@@ -9445,6 +9446,116 @@ async function loadAttendanceHistory() {
   if (rows.error) { wrap.innerHTML = `<div class="empty" style="${emptyStyle}">${esc(rows.error)}</div>`; return; }
   if (!rows.length) { wrap.innerHTML = `<div class="empty" style="${emptyStyle}">No attendance records in this range.</div>`; return; }
   wrap.innerHTML = (isAdmin && employee === 'all') ? renderAttendanceTable(rows) : renderAttendanceCards(rows);
+}
+
+// ── 📊 Attendance Analysis (client video 2026-12-07: "kitne ghante aa rahe hain, kaun har Monday late aa raha hai").
+// Same From / To / Employee as the list. Late = punch-in after the MIS "late after" time (default 10:00).
+let attnAna = null, attnAnaShort = 8, attnAnaSort = 'late';
+const ATTN_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+async function loadAttnAnalysis() {
+  const from = document.getElementById('attnHistFrom').value, to = document.getElementById('attnHistTo').value;
+  const employee = document.getElementById('attnEmpFilter').value || 'all';
+  const wrap = document.getElementById('attnHistoryResults');
+  wrap.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:12px;border:1px solid var(--gray-200)">Loading…</div>';
+  const r = await api(`/api/attendance/analysis?from=${from}&to=${to}&employee=${employee}`);
+  if (!r || r.error) { wrap.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  attnAna = r;
+  renderAttnAnalysis();
+}
+const attnMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const attnHm = m => { if (m == null) return '—'; const r = Math.round(m), h = Math.floor(r / 60) % 24; return `${h > 12 ? h - 12 : h || 12}:${String(r % 60).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
+const attnHrs = m => { if (m == null) return '—'; const r = Math.round(m); return `${Math.floor(r / 60)}h ${String(r % 60).padStart(2, '0')}m`; };
+function attnAnaRows() {
+  const d = attnAna, late = attnMin(d.lateAfter), short = attnAnaShort * 60;
+  return d.users.map(u => {
+    const days = d.days.filter(x => x.u === u.id);
+    const lateDays = days.filter(x => attnMin(x.tin) > late);
+    const byDow = ATTN_DOW.map(() => ({ present: 0, late: 0 }));
+    days.forEach(x => { const w = new Date(x.d + 'T00:00:00Z').getUTCDay(); byDow[w].present++; if (attnMin(x.tin) > late) byDow[w].late++; });
+    const worked = days.filter(x => x.mins != null), mins = worked.reduce((a, x) => a + x.mins, 0);
+    const avg = l => l.length ? l.reduce((a, b) => a + b, 0) / l.length : null;
+    // "Har Monday late": usually on time (late on < 60% of days overall) but late on most (≥ 75%, 2+ times) of one weekday.
+    // Someone late on 75%+ of all days is "roz late" instead — every weekday would light up for them.
+    const daily = days.length >= 3 && lateDays.length >= days.length * 0.75;
+    const habit = daily || lateDays.length >= days.length * 0.6 ? [] : byDow.map((b, i) => ({ day: ATTN_DOW[i], ...b })).filter(b => b.late >= 2 && b.late >= b.present * 0.75);
+    return { u, days, present: days.length, att: u.att, late: lateDays.length, daily, latePct: days.length ? Math.round(lateDays.length * 100 / days.length) : null,
+      avgLateBy: lateDays.length ? avg(lateDays.map(x => attnMin(x.tin) - late)) : null, byDow, habit,
+      avgIn: avg(days.map(x => attnMin(x.tin))), avgOut: avg(worked.map(x => attnMin(x.tout))), totalMins: worked.length ? mins : null, avgMins: worked.length ? mins / worked.length : null,
+      shortDays: worked.filter(x => x.mins < short).length, noOut: days.filter(x => x.mins == null && x.d < d.today).length };
+  });
+}
+function renderAttnAnalysis() {
+  const d = attnAna, wrap = document.getElementById('attnHistoryResults');
+  if (!d) return;
+  let rows = attnAnaRows();
+  const key = { late: r => -r.late, hours: r => -(r.avgMins || 0), lesshours: r => r.avgMins == null ? 1e9 : r.avgMins, absent: r => -((r.att && r.att.absent) || 0), noout: r => -r.noOut, name: () => 0 }[attnAnaSort];
+  rows.sort((a, b) => key(a) - key(b) || a.u.name.localeCompare(b.u.name));
+  const all = rows.filter(r => r.present), tm = all.filter(r => r.totalMins != null);
+  const teamAvg = tm.length ? tm.reduce((a, r) => a + r.totalMins, 0) / tm.reduce((a, r) => a + r.days.filter(x => x.mins != null).length, 0) : null;
+  const habits = rows.filter(r => r.habit.length), dailyLate = rows.filter(r => r.daily);
+  const card = (label, value, sub, color) => `<div style="flex:1;min-width:160px;background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:12px 14px"><div style="font-size:11px;font-weight:800;color:var(--gray-500);text-transform:uppercase">${label}</div><div style="font-size:22px;font-weight:900;color:${color || 'var(--gray-900)'}">${value}</div><div style="font-size:11.5px;color:var(--gray-500)">${sub}</div></div>`;
+  const th = 'padding:8px 8px;font-size:10.5px;font-weight:800;color:var(--gray-500);text-transform:uppercase;background:var(--gray-50);text-align:right;white-space:nowrap';
+  const td = 'padding:7px 8px;font-size:12.5px;border-top:1px solid var(--gray-100);text-align:right;white-space:nowrap';
+  const dowCols = [1, 2, 3, 4, 5, 6, 0];
+  wrap.innerHTML = `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      ${card('Average ghante / din', attnHrs(teamAvg), 'punch-out wale din, sab ka', 'var(--color-primary)')}
+      ${card('Late aaye', all.reduce((a, r) => a + r.late, 0) + ' baar', `${d.lateAfter} ke baad punch-in`, 'var(--color-danger)')}
+      ${card(`${attnAnaShort} ghante se kam`, all.reduce((a, r) => a + r.shortDays, 0) + ' din', 'punch-in se punch-out tak', 'var(--color-warning-text)')}
+      ${card('Punch-out nahi kiya', all.reduce((a, r) => a + r.noOut, 0) + ' din', 'aaj ko chhod ke')}
+    </div>
+    ${dailyLate.length || habits.length ? `<div style="background:var(--color-danger-bg, #fef2f2);border:1px solid var(--color-danger-border, #fecaca);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:13px;line-height:1.6">
+      ${dailyLate.length ? `<div><b>🔴 Roz late (75%+ din ${d.lateAfter} ke baad):</b> ${dailyLate.map(r => `${esc(r.u.name)} <span style="color:var(--gray-500)">(${r.late}/${r.present}, avg ${Math.round(r.avgLateBy)} min)</span>`).join(' · ')}</div>` : ''}
+      ${habits.length ? `<div><b>📅 Khas din late:</b> ${habits.map(r => `<b>${esc(r.u.name)}</b> — har ${r.habit.map(h => `${h.day} (${h.late}/${h.present})`).join(', ')}`).join(' · ')}</div>` : ''}</div>` : ''}
+    <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--gray-100);font-size:12.5px">
+        <b>${fmtDateDMY(d.from)} – ${fmtDateDMY(d.to)}</b>
+        <span title="Is time ke baad punch-in = late. MIS me bhi yahi lagta hai.">Late after <input id="attnLateAfter" type="time" value="${esc(d.lateAfter)}" style="padding:4px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/> <button class="btn btn-sm btn-outline" onclick="saveAttnLateAfter(this)">✓</button></span>
+        <span style="margin-left:auto">Sort: <select onchange="attnAnaSort=this.value;renderAttnAnalysis()" style="padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:12.5px">
+          ${[['late', 'Sabse zyada late'], ['lesshours', 'Sabse kam ghante'], ['hours', 'Sabse zyada ghante'], ['absent', 'Sabse zyada absent'], ['noout', 'Punch-out nahi'], ['name', 'Naam']].map(([v, l]) => `<option value="${v}" ${attnAnaSort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
+        <span>Kam ghante = <input type="number" min="1" max="16" value="${attnAnaShort}" onchange="attnAnaShort=Math.max(1,Number(this.value)||8);renderAttnAnalysis()" style="width:52px;padding:5px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/> h se kam</span>
+        <button class="btn btn-sm btn-outline" onclick="exportAttnAnalysis()">⬇ Excel</button>
+      </div>
+      <div class="mis-table-wrap" style="overflow:auto;max-height:640px"><table style="width:100%;border-collapse:separate;border-spacing:0">
+        <thead><tr><th style="${th};text-align:left;position:sticky;left:0">Employee</th><th style="${th}">Present</th><th style="${th}">Absent</th><th style="${th}">Leave</th>
+          <th style="${th}">Late</th>${dowCols.map(i => `<th style="${th}" title="${ATTN_DOW[i]} ko kitni baar late / kitne din aaye">${ATTN_DOW[i]}</th>`).join('')}
+          <th style="${th}">Avg In</th><th style="${th}">Avg Out</th><th style="${th}">Total ghante</th><th style="${th}">Avg / din</th><th style="${th}">&lt; ${attnAnaShort}h</th><th style="${th}">No Out</th></tr></thead>
+        <tbody>${rows.map(r => `<tr style="cursor:pointer" onclick="attnAnaOpen(${r.u.id})" title="Click — iske din-wise punch dekhein">
+          <td style="${td};text-align:left;position:sticky;left:0;background:var(--surface)"><b>${esc(r.u.name)}</b><div style="font-size:10.5px;color:var(--gray-500)">${esc(r.u.department)}</div></td>
+          <td style="${td};font-weight:700">${r.present}</td><td style="${td};color:${r.att && r.att.absent ? 'var(--color-danger)' : 'var(--gray-400)'}">${r.att ? r.att.absent : '—'}</td><td style="${td}">${r.att ? r.att.leave : '—'}</td>
+          <td style="${td};font-weight:800;color:${r.late ? 'var(--color-danger)' : 'var(--color-success-text)'}">${r.late}${r.latePct != null && r.late ? `<div style="font-size:10px;font-weight:600;color:var(--gray-500)">${r.latePct}% · avg ${Math.round(r.avgLateBy)} min</div>` : ''}</td>
+          ${dowCols.map(i => { const b = r.byDow[i], hot = r.habit.some(h => h.day === ATTN_DOW[i]) || (r.daily && b.late >= 2 && b.late === b.present); return `<td style="${td};${hot ? 'background:#fee2e2;font-weight:900;color:var(--color-danger)' : b.late ? 'color:var(--color-danger)' : 'color:var(--gray-400)'}">${b.present ? `${b.late}/${b.present}` : '—'}</td>`; }).join('')}
+          <td style="${td};color:${r.avgIn != null && r.avgIn > attnMin(d.lateAfter) ? 'var(--color-danger)' : 'var(--gray-800)'}">${attnHm(r.avgIn)}</td><td style="${td}">${attnHm(r.avgOut)}</td>
+          <td style="${td};font-weight:700">${attnHrs(r.totalMins)}</td><td style="${td};font-weight:800;color:${r.avgMins != null && r.avgMins < attnAnaShort * 60 ? 'var(--color-warning-text)' : 'var(--gray-900)'}">${attnHrs(r.avgMins)}</td>
+          <td style="${td};color:${r.shortDays ? 'var(--color-warning-text)' : 'var(--gray-400)'}">${r.shortDays}</td><td style="${td};color:${r.noOut ? 'var(--color-danger)' : 'var(--gray-400)'}">${r.noOut}</td></tr>`).join('')}</tbody></table></div>
+      <div style="padding:8px 12px;font-size:11px;color:var(--gray-500)">Late = ${d.lateAfter} ke baad punch-in (MIS wali setting). Mon…Sun = us din kitni baar late / kitne din aaye; laal = us din aksar late. Ghante = punch-in se punch-out (jin din punch-out hua). Absent / Leave = MIS jaisa (week-off, chhutti, approved leave chhod ke).</div>
+    </div>`;
+}
+async function saveAttnLateAfter(btn) {
+  const v = document.getElementById('attnLateAfter').value;
+  if (!/^\d{2}:\d{2}$/.test(v)) { showToast('Time chunein, jaise 10:30', 'error'); return; }
+  btn.disabled = true;
+  const r = await api('/api/mis/late-after', 'PUT', { time: v });
+  btn.disabled = false;
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  showToast(`✅ Ab ${v} ke baad punch-in = late (MIS me bhi)`);
+  attnAna.lateAfter = v; renderAttnAnalysis();
+}
+function attnAnaOpen(uid) {
+  const sel = document.getElementById('attnEmpFilter');
+  if (sel) { sel.value = String(uid); if (sel.value !== String(uid)) return; }
+  loadAttendanceHistory();
+}
+function exportAttnAnalysis() {
+  if (!attnAna) return;
+  const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const dowCols = [1, 2, 3, 4, 5, 6, 0];
+  const lines = [['Employee', 'Department', 'Present', 'Absent', 'Leave', 'Late days', ...dowCols.map(i => `Late ${ATTN_DOW[i]}`), 'Avg In', 'Avg Out', 'Total hours', 'Avg hours/day', `Days < ${attnAnaShort}h`, 'No punch-out'].join(',')];
+  attnAnaRows().forEach(r => lines.push([r.u.name, r.u.department, r.present, r.att ? r.att.absent : '', r.att ? r.att.leave : '', r.late, ...dowCols.map(i => `${r.byDow[i].late}/${r.byDow[i].present}`),
+    attnHm(r.avgIn), attnHm(r.avgOut), r.totalMins == null ? '' : (r.totalMins / 60).toFixed(1), r.avgMins == null ? '' : (r.avgMins / 60).toFixed(1), r.shortDays, r.noOut].map(q).join(',')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Attendance_Analysis_${attnAna.from}_to_${attnAna.to}.csv`; a.click();
 }
 
 // Admin: post the not-punched list to the team WhatsApp group right now
@@ -28690,7 +28801,6 @@ async function noonMark(userId, status, btn) {
   if (!window._noonItems.length) { closeModal('noonAttModal'); showToast('✅ Sabka attendance mark ho gaya'); }
 }
 
-// ── 🛺 Delivery Partners (client list 2026-11-18 #4): rickshaw / delivery partner list under O2D —
 // ── 🧑‍💼 Hiring (client 2026-12-07 — the friend's "Recruiter FMS" flow, built inside the ERP): Openings (+ where the
 // job ad was posted) → Candidates → Call / Shortlist / Interview (R1/R2/R3) → Select (final CTC + joining date) → Joined.
 // Every update = remark + next follow-up date (history kept); "📅 Aaj ke follow-up" lists what is due.
@@ -28880,6 +28990,7 @@ async function saveHrUpdate(id, btn) {
 }
 
 // naam, number, gaadi, area, charges; O2D access wale add / edit / delete.
+// ── 🛺 Delivery Partners (client list 2026-11-18 #4): rickshaw / delivery partner list under O2D —
 let dpData = null;
 const DP_TYPES = ['Rickshaw', 'E-Rickshaw', 'Tempo', 'Pickup', 'Loading Auto', 'Bike', 'Transport'];
 async function loadDp() {
@@ -31578,9 +31689,9 @@ async function ceSaveCash(btn, clear) {
   showToast(clear ? 'Ab Tally ka Cash lagega' : '✅ Cash in hand saved');
   loadCapitalEmployed();
 }
-function ceRateEdit(inp) {
 function ceToggle(k) { ceOpen = ceOpen === k ? '' : k; renderCapitalEmployed(); }
   const v = inp.value.trim();
+function ceRateEdit(inp) {
   if (v === '') delete ceRateDraft[inp.dataset.item]; else ceRateDraft[inp.dataset.item] = v;
   const b = document.getElementById('ceSaveRatesBtn'), n = Object.keys(ceRateDraft).length;
   if (b) { b.style.display = n ? '' : 'none'; b.textContent = `💾 Save ${n} rate${n === 1 ? '' : 's'}`; }
@@ -31651,9 +31762,9 @@ function exportCapitalEmployed() {
   a.download = `Capital_Employed_${d.asOf}.csv`; a.click();
 }
 // ── 🧮 Daily NP Calculator (client video 2026-11-18): monthly expense ÷ working days (25) = fixed expense per day.
-// Sundays have no expense (off). Dates = the page's From–To picker.
 // Each day: Sales + GP (from the O2D bills, same as Gross Profit) − that expense = the day's Net Profit.
 let dnpSet = null;
+// Sundays have no expense (off). Dates = the page's From–To picker.
 async function loadDailyNp() {
   const s = document.getElementById('gpStart').value, e = document.getElementById('gpEnd').value;
   const out = document.getElementById('gpResults');
@@ -32104,9 +32215,9 @@ async function loadGrossProfit() {
   if (gpView === 'dnp') return loadDailyNp();
   if (gpView === 'ce') { if (ME && ME.role === 'admin') return loadCapitalEmployed(); gpView = 'product'; }
   const out = document.getElementById('gpResults');
-  const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
   out.innerHTML = '<div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:14px;border:1px solid var(--gray-200)">Loading…</div>';
   if (gpView === 'salesman') { if (d && !d.error) gpData = d; return; }
+  const d = await api(`/api/reports/gross-profit?start=${s.value}&end=${e.value}`);
   if (!d || d.error) { out.innerHTML = `<div class="empty" style="background:var(--surface);border-radius:14px;border:1px solid var(--color-danger-border);color:var(--color-danger)">⚠️ ${esc((d && d.error) || 'Failed')}</div>`; return; }
   gpData = d; gpShown = 60; gpOpenDealer = '';
   renderGrossProfit();
@@ -32226,9 +32337,9 @@ function renderGrossProfit() {
     // and its toggle link only shows when something is uncosted (client video 2026-12-05) — so drop it.
     if (gpOnlyNoCost && !d.products.some(p => p.costRate == null)) gpOnlyNoCost = false;
     rows = gpOnlyNoCost ? rows.filter(p => p.variants.some(v => v.costRate == null)).sort((a, b) => b.sales - a.sales) : gpSortRows(rows);
-    table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
     const page = rows.slice(0, gpShown);
       <thead><tr><th style="${th};text-align:center">#</th><th style="${th};text-align:left">Product</th><th style="${th}">Qty</th><th style="${th}">Sales</th><th style="${th}">Avg Sale Rate (ex GST)</th><th style="${th}">Cost Rate (ex GST)</th><th style="${th}">Cost</th><th style="${th}">Gross Profit</th><th style="${th};text-align:center">GP %</th><th style="${th}" title="Period ke aakhir me IMS stock">Stock</th><th style="${th}" title="Inventory Turn Ratio = is period me bika qty ÷ average stock (IMS)">ITR</th></tr></thead>
+    table = `<table style="width:100%;border-collapse:separate;border-spacing:0">
       <tbody>${page.map((p, i) => {
         if (p.single) return one(p, i, false);
         const open = gpOpenProduct === p.item;
@@ -32299,9 +32410,9 @@ function exportGrossProfit() {
   if (gpView === 'dnp') return exportDailyNp();
   if (gpView === 'ce') return exportCapitalEmployed();
   if (gpView === 'salesman') return exportSalesmanPl();
-  if (!gpData) return;
   if (gpView === 'np') return exportNetProfit();
   const q = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  if (!gpData) return;
   const lines = gpView === 'product'
     ? [['Product', 'Qty', 'Sales (ex GST)', 'Avg Sale Rate (ex GST)', 'Cost Rate (ex GST)', 'Cost Source', 'Cost', 'Gross Profit', 'GP %', 'Stock', 'ITR'].join(',')].concat(gpSortRows(gpData.products).map(p => [p.item, p.qty, p.sales, p.avgRate, p.costRate, p.costSource, p.cost, p.gp, p.gpPct, p.stockEnd, p.itr].map(q).join(',')))
     : gpView === 'vendor'
