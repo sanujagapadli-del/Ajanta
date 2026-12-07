@@ -27286,10 +27286,57 @@ function renderFourAs() {
     <tbody>${d.rows.map(x => { const done = !!x.submittedAt, w = x.week;
       return `<tr style="${done ? 'background:var(--color-success-bg)' : ''}">
         <td style="${td};text-align:left;font-weight:700">${fmtDateDMY(w).slice(0, 5)} – ${fmtDateDMY(x.weekEnd)}${w === d.rows[0].week ? '<div style="font-size:11px;color:var(--color-primary)">is hafte</div>' : ''}</td>
-        <td style="${td};color:var(--gray-600)">${faCollCell(x.collection)}</td>
+        <td style="${td};color:var(--gray-600);cursor:pointer" title="Click karke dekho kaun kaun si entry judi hai" onclick="openFourAsDetail('${w}')">${faCollCell(x.collection)}<div style="font-size:10.5px;color:var(--color-primary);font-weight:700">🔍 detail dekho</div></td>
         ${cell(w, 'icici', x.icici, done && !d.isAdmin)}${cell(w, 'pnb', x.pnb, done && !d.isAdmin)}${cell(w, 'kotak', x.kotak, done && !d.isAdmin)}${cell(w, 'idfc', x.idfc, done && !d.isAdmin)}${cell(w, 'yes', x.yes, done && !d.isAdmin)}
         <td style="${td};text-align:left">${done ? `<b style="color:var(--color-success-text)">✓ Submitted</b><div style="font-size:11px;color:var(--gray-500)">${esc(x.submittedBy)} · ${esc(x.submittedAt)}</div>` : ''}
           ${!done || d.isAdmin ? `<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-outline btn-sm" onclick="saveFourAs('${w}', false, this)">Save</button><button class="btn btn-primary btn-sm" onclick="saveFourAs('${w}', true, this)">✓ Submit</button></div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+// Collection breakdown (client video 2026-12-07: "isko clickable banao to hum check kar sakein").
+let faDet = null;
+async function openFourAsDetail(w) {
+  vrlModal('faDetModal', `${scotModalHead('faDetModal', '🔍 Collection — detail')}<div id="faDetBody"><div class="empty">Load ho raha hai…</div></div>`, 900);
+  const md = document.querySelector('#faDetModal .modal'); if (md) md.style.width = 'min(900px, 96vw)';
+  const r = await api(`/api/four-as/${w}/detail`);
+  const box = document.getElementById('faDetBody'); if (!box) return;
+  if (!r || r.error) { box.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  faDet = r; faDetTab('rcpt');
+}
+function faDetTab(t) {
+  const r = faDet, box = document.getElementById('faDetBody'); if (!r || !box) return;
+  const sum = a => a.reduce((s, x) => s + x.amount, 0);
+  const th = 'padding:6px 8px;font-size:10.5px;font-weight:800;text-transform:uppercase;color:var(--gray-500);background:var(--gray-50);text-align:left;white-space:nowrap;position:sticky;top:0';
+  const td = 'padding:6px 8px;border-top:1px solid var(--gray-100);font-size:12px;vertical-align:top';
+  const into = x => x.into.map(l => `${esc(l.ledger)}${x.into.length > 1 ? ' ' + inr(l.amount) : ''}`).join('<br>');
+  const tabs = [['rcpt', `✅ Tally Receipts (${r.receipts.length}) ${inr(sum(r.receipts))}`], ['other', `➕ Bank me aur aaya — gina nahi (${r.others.length}) ${inr(sum(r.others))}`], ['app', `📱 App entries (${r.app.length}) ${inr(sum(r.app))}`]];
+  let rows = '', head = '', note = '';
+  if (t === 'rcpt') {
+    note = 'Ye sab Tally ke <b>Receipt</b> voucher hain — inka total hi Collection me aata hai.';
+    head = '<th style="' + th + '">Date</th><th style="' + th + '">Vch No</th><th style="' + th + '">Party</th><th style="' + th + '">Kis bank / cash me</th><th style="' + th + ';text-align:right">Amount</th>';
+    rows = r.receipts.map(x => `<tr><td style="${td};white-space:nowrap">${fmtDateDMY(x.date)}</td><td style="${td}">${esc(x.vchNo)}</td><td style="${td}">${esc(x.party)}</td><td style="${td}">${into(x)}</td><td style="${td};text-align:right;font-weight:700">${inr(x.amount)}</td></tr>`).join('');
+  } else if (t === 'other') {
+    note = 'Ye paisa bank / cash ledger me <b>Receipt ke alawa</b> doosre voucher (Contra = ek bank se doosre bank, Journal, Sales…) se aaya — Collection me <b>nahi</b> gina. Agar aapke figure me inme se koi hai to wahi farak hai.';
+    head = '<th style="' + th + '">Date</th><th style="' + th + '">Type</th><th style="' + th + '">Vch No</th><th style="' + th + '">Kahan se</th><th style="' + th + '">Kis bank / cash me</th><th style="' + th + ';text-align:right">Amount</th>';
+    rows = r.others.map(x => `<tr><td style="${td};white-space:nowrap">${fmtDateDMY(x.date)}</td><td style="${td}">${esc(x.vchType)}</td><td style="${td}">${esc(x.vchNo)}</td><td style="${td}">${esc(x.party)}</td><td style="${td}">${into(x)}</td><td style="${td};text-align:right;font-weight:700">${inr(x.amount)}</td></tr>`).join('');
+  } else {
+    note = 'App (Collection FMS) me daali gayi entries — sirf milaane ke liye. Tally sync ho to Collection Tally se aata hai.';
+    head = '<th style="' + th + '">Date</th><th style="' + th + '">Mode</th><th style="' + th + '">Party</th><th style="' + th + ';text-align:right">Amount</th>';
+    rows = r.app.map(x => `<tr><td style="${td};white-space:nowrap">${fmtDateDMY(x.date)}</td><td style="${td}">${esc(x.mode)}</td><td style="${td}">${esc(x.party)}</td><td style="${td};text-align:right;font-weight:700">${inr(x.amount)}</td></tr>`).join('');
+  }
+  box.innerHTML = `<div style="font-size:12.5px;color:var(--gray-600);margin-bottom:8px">Hafta <b>${fmtDateDMY(r.week)} – ${fmtDateDMY(r.weekEnd)}</b>${r.tallyFound ? '' : ' · <span style="color:var(--color-warning-text)">Tally data nahi mila</span>'}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${tabs.map(([k, l]) => `<button class="btn btn-sm ${k === t ? 'btn-primary' : 'btn-outline'}" onclick="faDetTab('${k}')">${l}</button>`).join('')}</div>
+    <div style="font-size:11.5px;color:var(--gray-500);margin-bottom:8px">${note}</div>
+    <div style="max-height:60vh;overflow:auto;border:1px solid var(--gray-200);border-radius:10px"><table style="width:100%;border-collapse:collapse"><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="6" style="${td};text-align:center;color:var(--gray-400)">Kuch nahi</td></tr>`}</tbody></table></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn btn-outline btn-sm" onclick="exportFourAsDetail('${t}')">⬇ Excel</button></div>`;
+}
+function exportFourAsDetail(t) {
+  const r = faDet; if (!r) return;
+  const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const into = x => x.into.map(l => `${l.ledger} ${l.amount}`).join('; ');
+  const lines = t === 'rcpt' ? [['Date', 'Vch No', 'Party', 'Bank / Cash', 'Amount'], ...r.receipts.map(x => [x.date, x.vchNo, x.party, into(x), x.amount])]
+    : t === 'other' ? [['Date', 'Type', 'Vch No', 'From', 'Bank / Cash', 'Amount'], ...r.others.map(x => [x.date, x.vchType, x.vchNo, x.party, into(x), x.amount])]
+    : [['Date', 'Mode', 'Party', 'Amount'], ...r.app.map(x => [x.date, x.mode, x.party, x.amount])];
+  const blob = new Blob(['﻿' + lines.map(l => l.map(q).join(',')).join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `5AS-collection-${t}-${r.week}.csv`; a.click();
 }
 async function saveFourAs(w, submit, btn) {
   const v = k => document.getElementById(`fa_${k}_${w}`).value;

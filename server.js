@@ -16544,6 +16544,49 @@ app.get('/api/four-as', requireAuth, async (req, res) => {
     res.json({ today, rule, rows, isAdmin: req.session.role === 'admin' });
   } catch (err) { sendServerError(res, err); }
 });
+// Collection breakdown for one week (client video 2026-12-07: "14,36,000 aa raha hai, isko clickable banao to hum check kar sakein").
+// Lists every Tally Receipt voucher counted in Collection, plus money that came into a bank / cash ledger through
+// other voucher types (Contra / Journal / Sales …) which is NOT counted — so the client can see where their figure differs.
+app.get('/api/four-as/:week/detail', requireAuth, async (req, res) => {
+  try {
+    if (!await canFourAs(req)) return res.status(403).json({ error: 'No access to 5AS' });
+    const w = req.params.week;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(w) || new Date(w + 'T00:00:00Z').getUTCDay() !== 1) return res.status(400).json({ error: 'Hafte ka Monday chahiye' });
+    const to = ymdAddDays(w, 6);
+    const skip = e => { if (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_FIELD_ERROR') return [[]]; throw e; };
+    await collectPayTable();
+    const [[pays], [chqs], v, g] = await Promise.all([
+      db.query("SELECT DATE_FORMAT(paid_on,'%Y-%m-%d') AS d, mode, amount, party FROM collect_payments WHERE source='cheque-fms' AND paid_on BETWEEN ? AND ? ORDER BY paid_on", [w, to]).catch(skip),
+      db.query("SELECT DATE_FORMAT(clearance_at,'%Y-%m-%d') AS d, amount, party_name AS party, cheque_no FROM cheques WHERE clearance='Pass' AND cancelled_at IS NULL AND clearance_at >= ? AND clearance_at < DATE_ADD(?, INTERVAL 1 DAY) ORDER BY clearance_at", [w, to]).catch(skip),
+      getLedgerVouchers().catch(() => null),
+      getLedgerGroups().catch(() => ({ map: {} }))
+    ]);
+    const kind = key => { const x = g.map[key]; if (x) return /^bank (accounts|od a\/c)$/i.test(x.group) || /^bank (accounts|od a\/c)$/i.test(x.primary) ? 'bank' : /^cash-in-hand$/i.test(x.group) || /^cash-in-hand$/i.test(x.primary) ? 'cash' : '';
+      return /\bbank\b|^icici|^pnb|^kotak|^idfc|^yes\b/.test(key) ? 'bank' : /^cash\b/.test(key) ? 'cash' : ''; };
+    const receipts = [], others = [];
+    Object.values((v && v.byKey) || {}).forEach(x => {
+      const d = parseAnyDate(x.date); if (!d) return;
+      const ymd = toIsoDate(d); if (ymd < w || ymd > to) return;
+      const isRcpt = /^receipt$/i.test(String(x.vchType).trim());
+      const dr = x.legs.filter(l => l.amount < 0), cr = x.legs.filter(l => l.amount > 0).sort((a, b) => b.amount - a.amount);
+      const party = cr.map(l => l.ledgerName).join(', ');
+      if (isRcpt) {
+        const amt = dr.reduce((a, l) => a - l.amount, 0);
+        if (amt > 0) receipts.push({ date: ymd, vchNo: x.vchNo, party, into: dr.map(l => ({ ledger: l.ledgerName, amount: Math.round(-l.amount) })), amount: Math.round(amt) });
+        return;
+      }
+      // Money into bank / cash on non-Receipt vouchers — shown for checking, not counted.
+      const inLegs = dr.filter(l => kind(l.ledgerKey));
+      const amt = inLegs.reduce((a, l) => a - l.amount, 0);
+      if (amt > 0) others.push({ date: ymd, vchType: x.vchType, vchNo: x.vchNo, party, into: inLegs.map(l => ({ ledger: l.ledgerName, amount: Math.round(-l.amount) })), amount: Math.round(amt) });
+    });
+    const byDate = (a, b) => a.date.localeCompare(b.date) || String(a.vchNo).localeCompare(String(b.vchNo), undefined, { numeric: true });
+    receipts.sort(byDate); others.sort(byDate);
+    res.json({ week: w, weekEnd: to, tallyFound: !!v, receipts, others,
+      app: [...pays.map(p => ({ date: p.d, mode: p.mode === 'Online' ? 'Online' : 'Cash', party: p.party || '', amount: Number(p.amount) || 0 })),
+        ...chqs.map(c => ({ date: c.d, mode: 'Cheque' + (c.cheque_no ? ' #' + c.cheque_no : ''), party: c.party || '', amount: Number(c.amount) || 0 }))].sort((a, b) => a.date.localeCompare(b.date)) });
+  } catch (err) { sendServerError(res, err); }
+});
 app.put('/api/four-as/:week', requireAuth, async (req, res) => {
   try {
     if (!await canFourAs(req)) return res.status(403).json({ error: 'No access to 5AS' });
