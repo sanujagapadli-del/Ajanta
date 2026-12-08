@@ -28672,9 +28672,13 @@ function rentStatus(u) {
   const pays = rentData.payments.filter(p => p.unitId === u.id);
   const paidBy = {}; pays.forEach(p => { paidBy[p.month] = (paidBy[p.month] || 0) + p.amount; });
   const months = rentMonths(u, ym), dueOf = {};
+  // A month counts in "Kul baaki" only after its due date (client video 2026-12-08: "jo 20 tareekh hogi uske baad hi ye
+  // paisa badhna chahiye" — on 8 Dec a 20-tareekh tenant showed 3 months incl. December). months stays whole for the pay form.
+  const dueMonths = months.filter(mo => mo < ym || +today.slice(8) > u.dueDay);
   let due = 0, late = 0;
-  months.forEach(mo => { dueOf[mo] = rentCharges(u, mo).total; const left = dueOf[mo] - (paidBy[mo] || 0); if (left > 0.5) { due += left; if (mo < ym || +today.slice(8) > u.dueDay) late++; } });
-  return { pays, paidBy, months, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
+  months.forEach(mo => { dueOf[mo] = rentCharges(u, mo).total; });
+  dueMonths.forEach(mo => { const left = dueOf[mo] - (paidBy[mo] || 0); if (left > 0.5) { due += left; late++; } });
+  return { pays, paidBy, months, dueMonths, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
 }
 async function loadRental() {
   const wrap = document.getElementById('rentWrap');
@@ -28700,7 +28704,7 @@ async function loadRental() {
         <td style="text-align:right;font-weight:700">${inr(c.total)}<div style="font-size:11px;color:var(--color-primary);font-weight:600">÷${nAcc} = ${inr(Math.round(c.total / nAcc))} har account</div><div style="font-size:11px;color:var(--gray-500);font-weight:400">kiraya ${inr(c.rent)}${parts(c) ? ' + ' + parts(c) : ''}${c.needsBill ? ' <span style="color:var(--color-warning-text)">(bill baaki)</span>' : ''}</div>${u.hikePct && u.hikeMonth ? (h => `<div style="font-size:11px;color:var(--gray-500);font-weight:400">${u.hikePct}% badhega: ${esc(DRIP_MONTHS[+h.slice(5) - 1])} ${h.slice(0, 4)}</div>`)(rentNextHike(u, ym)) : ''}${u.deposit ? `<div style="font-size:11px;color:var(--gray-500);font-weight:400">deposit ${inr(u.deposit)}</div>` : ''}</td>
         <td>Har ${u.dueDay} tareekh</td>
         <td>${!u.active ? 'Band' : full ? '<span class="status-badge" style="background:var(--color-success-bg);color:var(--color-success-text)">✓ Aa gaya</span>' : s.thisMonth ? `<span class="status-badge" style="background:var(--color-warning-bg);color:var(--color-warning-text)">${inr(s.thisMonth)} aaya</span>` : `<span class="status-badge" style="background:${overdue ? 'var(--color-danger-bg);color:var(--color-danger-text)' : 'var(--gray-100);color:var(--gray-600)'}">${overdue ? 'Late' : 'Baaki'}</span>`}</td>
-        <td style="text-align:right;font-weight:800;color:${s.due ? 'var(--color-danger)' : 'var(--color-success-text)'}">${s.due ? inr(s.due) : '✓'}${s.late > 1 ? `<div style="font-size:11px;font-weight:600">${s.late} mahine</div>` : ''}${s.due ? (k => `<div style="font-size:10.5px;color:var(--gray-500);font-weight:500">${s.months.length} mahine ka ${inr(k)}${k - s.due > 0.5 ? ` · aaya ${inr(k - s.due)}` : ''}</div>`)(s.months.reduce((a, m) => a + s.dueOf[m], 0)) : ''}</td>
+        <td style="text-align:right;font-weight:800;color:${s.due ? 'var(--color-danger)' : 'var(--color-success-text)'}">${s.due ? inr(s.due) : '✓'}${s.late > 1 ? `<div style="font-size:11px;font-weight:600">${s.late} mahine</div>` : ''}${s.due ? (k => `<div style="font-size:10.5px;color:var(--gray-500);font-weight:500">${s.dueMonths.length} mahine ka ${inr(k)}${k - s.due > 0.5 ? ` · aaya ${inr(k - s.due)}` : ''}</div>`)(s.dueMonths.reduce((a, m) => a + s.dueOf[m], 0)) : ''}</td>
         <td style="white-space:nowrap"><button class="btn btn-sm btn-green" onclick="openRentPay(${u.id})">💰</button> <button class="btn btn-sm btn-outline" onclick="openRentHistory(${u.id})">📒</button> <button class="btn btn-sm btn-outline" onclick="openRentUnit(${u.id})">✏️</button></td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Abhi koi kiraayedaar nahi — "＋ Kiraayedaar" se jodein</div>');
 }
