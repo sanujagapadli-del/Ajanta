@@ -2187,7 +2187,8 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
           </select>
         </div>
         <div><button class="btn btn-primary" onclick="loadAttendanceHistory()">Show</button></div>
-        <div id="attnAnaWrap" style="display:none"><button class="btn btn-outline" onclick="loadAttnAnalysis()" title="Kitne ghante, kaun kab late — is date range ka">📊 Analysis</button></div>
+        <div id="attnAnaWrap" style="display:none"><button class="btn btn-outline" onclick="loadAttnAnalysis()" title="Kitne ghante, kaun kab late — is date range ka">📊 Analysis</button>
+          <button class="btn btn-outline" onclick="openAttnAdminMark()" title="Kisi bhi employee ko kisi bhi din Present / Absent lagao">✍ Present / Absent</button></div>
       </div>
       <div id="attnHistoryResults">
         <div class="empty ui-skel" aria-busy="true" style="background:var(--surface);border-radius:12px;border:1px solid var(--gray-200);">Loading…</div>
@@ -9287,11 +9288,18 @@ function switchAttendanceTab(view, el) {
 }
 
 // ── Punch (lives on the Dashboard only — see #dashAttn* in the topbar) ──
+// The punch card remembers the day it was loaded: an app left open overnight showed yesterday's "Punch Out" the next
+// morning (client list 2026-12-09 #3: "pahle din ka punch out agle din nahi aana chahiye, direct Punch In"). A new day
+// (or coming back to the app) reloads it, and a punch always re-checks first.
+let attnTodayDay = '';
+const attnLocalDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && attnTodayDay && attnTodayDay !== attnLocalDay() && document.getElementById('dashAttnPunchBtn')) loadAttendanceToday(); });
 async function loadAttendanceToday() {
   const errEl = document.getElementById('dashAttnErr');
   if (errEl) errEl.style.display = 'none';
   const r = await api('/api/attendance/today');
   if (r.error) { showToast(r.error, 'error'); return; }
+  attnTodayDay = attnLocalDay();
   attnTodayRow = r.attendance;
   attnKmTracked = !!r.kmTracked;
   renderAttendanceWidget();
@@ -9324,7 +9332,8 @@ function renderAttendanceWidget() {
 // Punch Out in the same spot, and an accidental second tap was being
 // recorded as an "automatic" punch-out seconds later (the server also
 // refuses a punch-out within 2 minutes of punching in).
-function doAttendancePunch() {
+async function doAttendancePunch() {
+  if (attnTodayDay !== attnLocalDay()) { await loadAttendanceToday(); return; } // new day: show Punch In first
   const isPunchIn = !attnTodayRow || !attnTodayRow.time_in;
   if (isPunchIn) { performAttendancePunch(true); return; }
   showConfirm({
@@ -9374,7 +9383,36 @@ function setAttnHistoryDefaultDates() {
 function attMarkBadge(r) {
   if (!r.mark) return '';
   const ab = r.mark === 'absent';
-  return ` <span title="12 baje check${r.marked_by_name ? ' — ' + esc(r.marked_by_name) : ''}" style="display:inline-block;font-size:11px;font-weight:800;padding:1px 8px;border-radius:999px;background:var(${ab ? '--color-danger-bg' : '--color-success-bg'});color:var(${ab ? '--color-danger-text' : '--color-success-text'})">${ab ? 'Absent' : 'Present'} (12 baje check${r.marked_by_name ? ' · ' + esc(r.marked_by_name) : ''})</span>`;
+  return ` <span title="Mark kiya${r.marked_by_name ? ' — ' + esc(r.marked_by_name) : ''}" style="display:inline-block;font-size:11px;font-weight:800;padding:1px 8px;border-radius:999px;background:var(${ab ? '--color-danger-bg' : '--color-success-bg'});color:var(${ab ? '--color-danger-text' : '--color-success-text'})">✍ ${ab ? 'Absent' : 'Present'}${r.marked_by_name ? ' · ' + esc(r.marked_by_name) : ''}</span>`;
+}
+function openAttnAdminMark(userId, date) {
+  const users = Array.isArray(_attnRosterCache) ? _attnRosterCache : [];
+  const today = attnLocalDay();
+  vrlModal('attnMarkModal', `${scotModalHead('attnMarkModal', '✍ Present / Absent lagao')}
+    <div style="font-size:12px;color:var(--gray-500);margin-bottom:10px">Punch na ho tab bhi Present gina jayega; Absent lagane par us din ka punch hote hue bhi Absent ginega (MIS, salary, Employees). Absent par us din ke pending checklist task hat jaate hain.</div>
+    <label style="font-size:12px;font-weight:700">Employee</label>
+    <select id="amUser" style="${VRL_IN};margin-bottom:8px"><option value="">— chunein —</option>${users.map(u => `<option value="${u.id}" ${String(u.id) === String(userId || '') ? 'selected' : ''}>${esc(u.name)}${u.department ? ' — ' + esc(u.department) : ''}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:700">Tareekh</label>
+    <input id="amDate" type="date" max="${today}" value="${date || today}" style="${VRL_IN};margin-bottom:12px"/>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-green" style="flex:1;justify-content:center" onclick="saveAttnAdminMark('present', this)">✅ Present</button>
+      <button class="btn btn-danger" style="flex:1;justify-content:center" onclick="saveAttnAdminMark('absent', this)">❌ Absent</button>
+      <button class="btn btn-outline" style="flex:1;justify-content:center" onclick="saveAttnAdminMark('clear', this)">↩ Mark hatao</button>
+    </div>`, 420);
+  if (!users.length) populateEmployeeDropdown('attnEmpFilter').then(() => { if (document.getElementById('amUser') && Array.isArray(_attnRosterCache) && _attnRosterCache.length) openAttnAdminMark(userId, date); });
+}
+async function saveAttnAdminMark(status, btn) {
+  const userId = document.getElementById('amUser').value, date = document.getElementById('amDate').value;
+  if (!userId || !date) { showToast('Employee aur tareekh chunein', 'error'); return; }
+  const name = (document.getElementById('amUser').selectedOptions[0] || {}).textContent || '';
+  if (status === 'absent' && !(await uiConfirm(`Absent lagayein?\n\n${name} — ${fmtDateDMY(date)}. Us din ke pending checklist task hat jayenge.`))) return;
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api('/api/attendance/admin-mark', 'POST', { userId, date, status });
+  restore();
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  showToast(status === 'clear' ? '↩ Mark hata diya' : `✅ ${status === 'present' ? 'Present' : 'Absent'} lag gaya${r.removed ? ` · ${r.removed} task hate` : ''}`);
+  closeModal('attnMarkModal');
+  loadAttendanceHistory();
 }
 // One employee's rows (self, or Admin viewing one specific employee) — a
 // day-card timeline, easy to scan.
@@ -15521,10 +15559,34 @@ function btnLoading(btn, label) {
   return () => { btn.disabled = false; btn.innerHTML = old; };
 }
 
+// Mechanic fitted more than he took (client 2026-12-09, C-221: took 1 element, fitted 2 → "kitne lagaye (0 se 1)" and the
+// OTP would not go). Offer to add the extra as Naya Spare (same as "+ Naya Spare") and carry on. Returns false to stop.
+async function sfmsTopUpSolveSpares(row, c) {
+  const extra = [];
+  sfmsTakeoutItems(c).filter(x => x.item).forEach((it, i) => {
+    const el = sfmsById(`sfmsSolveUsed_${row}_${i}`), n = Number(el ? el.value.trim() : '');
+    const taken = Number(it.qty) || 0;
+    if (el && el.value.trim() !== '' && Number.isInteger(n) && n > taken) extra.push({ item: it.item, qty: n - taken, taken, n });
+  });
+  if (!extra.length) return true;
+  const ok = await uiConfirm(`Zyada spare lagaye
+
+${extra.map(x => `${x.item}: ${x.taken} liya tha, ${x.n} lagaye`).join(' · ')}. Baaki ${extra.map(x => `${x.qty} ${x.item}`).join(', ')} "Naya Spare" me jod kar OTP bhejein?`, { okLabel: 'Haan, jodo' });
+  if (!ok) return false;
+  const res = await api(`/api/service-fms/${row}/add-spare`, 'POST', { spareOutJson: JSON.stringify(extra.map(x => ({ item: x.item, qty: x.qty }))), expectComplainNo: c.complainNo });
+  if (!res || res.error) { showToast((res && res.error) || 'Spare add nahi hua', 'error'); return false; }
+  // Same list the server now has, so the Solve check below passes without re-drawing the form.
+  const list = sfmsTakeoutItems(c).map(x => ({ ...x }));
+  extra.forEach(x => { const it = list.find(l => l.item === x.item); if (it) { it.qty = String((Number(it.qty) || 0) + x.qty); it.addedQty = (Number(it.addedQty) || 0) + x.qty; } });
+  const st = sfmsStep(c, 'takeout'); if (st && c.steps.includes(st)) st.spareOutJson = JSON.stringify(list);
+  showToast(`✅ ${extra.map(x => `${x.item} × ${x.qty}`).join(', ')} Naya Spare me jud gaya`);
+  return true;
+}
 async function sendSfmsOtp(row, step, btn) {
   const c = sfmsData.find(x => x.row === row);
   const otpBody = { expectComplainNo: (c || {}).complainNo || '' };
   if (step === SN.solve && c) {
+    if (!(await sfmsTopUpSolveSpares(row, c))) return;
     const sv = sfmsCollectSolve(row, c);
     if (sv.error) { showToast(sv.error, 'error'); return; }
     Object.assign(otpBody, sv.body);

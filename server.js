@@ -2179,6 +2179,40 @@ async function attMarksTable() {
     removed_tasks INT NOT NULL DEFAULT 0, marked_by INT, marked_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (user_id, date)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   _attMarksOk = true;
 }
+// Present / Absent marks (12 baje check, or Admin's ✍ mark) count in MIS, salary and Employees like a punch:
+// Present = present day without a punch; Absent = absent even if there is a punch (Admin's word wins).
+async function applyAttendanceMarks(present, from, to, userIds) {
+  if (!userIds || !userIds.length) return;
+  const [marks] = await db.query("SELECT user_id, DATE_FORMAT(date,'%Y-%m-%d') AS d, status FROM attendance_marks WHERE date BETWEEN ? AND ? AND user_id IN (?)", [from, to, userIds])
+    .catch(e => { if (e.code === 'ER_NO_SUCH_TABLE') return [[]]; throw e; });
+  marks.forEach(m => { const k = `${m.user_id}|${m.d}`; if (m.status === 'present') present.add(k); else if (m.status === 'absent') present.delete(k); });
+}
+// ✍ Admin marks any employee Present / Absent for any day (client list 2026-12-09 #2), or removes the mark.
+// Absent also removes that day's pending checklist tasks, same as the 12 baje check.
+app.post('/api/attendance/admin-mark', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {}, userId = parseInt(b.userId, 10), status = b.status, date = b.date;
+    if (!(userId > 0) || !['present', 'absent', 'clear'].includes(status) || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return res.status(400).json({ error: 'Employee, tareekh aur Present / Absent chunein' });
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    if (date > today) return res.status(400).json({ error: 'Aage ki tareekh par mark nahi ho sakta' });
+    const [[u]] = await db.query('SELECT id, name FROM users WHERE id=?', [userId]);
+    if (!u) return res.status(404).json({ error: 'Employee nahi mila' });
+    await attMarksTable();
+    if (status === 'clear') {
+      await db.query('DELETE FROM attendance_marks WHERE user_id=? AND date=?', [userId, date]);
+      return res.json({ success: true, removed: 0 });
+    }
+    let removed = 0;
+    if (status === 'absent') {
+      const [d] = await db.query("DELETE FROM checklist_tasks WHERE assigned_to=? AND due_date=? AND status IN ('pending','revised')", [userId, date]);
+      removed = d.affectedRows || 0;
+    }
+    await db.query(`INSERT INTO attendance_marks (user_id, date, status, removed_tasks, marked_by) VALUES (?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE status=VALUES(status), removed_tasks=removed_tasks+VALUES(removed_tasks), marked_by=VALUES(marked_by), marked_at=NOW()`, [userId, date, status, removed, req.session.userId]);
+    console.log(`[admin-mark] by ${req.session.userId}: user ${userId} ${date} ${status}, ${removed} checklist tasks removed`);
+    res.json({ success: true, removed });
+  } catch (err) { sendServerError(res, err); }
+});
 app.get('/api/attendance/noon-check', requireAuth, async (req, res) => {
   try {
     const checker = await noonCheckerId();
@@ -3372,6 +3406,7 @@ async function misAttendanceAndKm(userIds, start, end) {
   const kmFull = new Set(kmDays.map(k => `${k.user_id}|${k.d}`));
   const ctx = { present: new Set(att.map(a => `${a.user_id}|${a.d}`)), holidays: new Set((hol[0] || []).map(h => h.d)), leaves: {} };
   (await beatPresentKeys(from, end, userIds).catch(() => [])).forEach(k => ctx.present.add(k)); // Beat visit = present
+  await applyAttendanceMarks(ctx.present, from, end, userIds);
   leaves.forEach(l => (ctx.leaves[l.user_id] = ctx.leaves[l.user_id] || []).push(l));
   const kmBy = Object.fromEntries(kms.map(k => [k.user_id, k]));
   // Today counts only once punched in — not "absent" at 10 AM.
@@ -17108,6 +17143,7 @@ async function buildSalesmanPl(start, end, onlyUserId) {
     db.query("SELECT user_id, DATE_FORMAT(MIN(date),'%Y-%m-%d') AS f FROM attendance WHERE time_in IS NOT NULL AND user_id IN (?) GROUP BY user_id", [ids])
   ]));
   const ctx = { present: new Set(att.map(a => `${a.user_id}|${a.d}`)), holidays: new Set((hol[0] || []).map(h => h.d)), leaves: {} };
+  await applyAttendanceMarks(ctx.present, start, end, ids);
   leaves.forEach(l => (ctx.leaves[l.user_id] = ctx.leaves[l.user_id] || []).push(l));
   const firstPunch = Object.fromEntries(firsts.map(f => [f.user_id, f.f]));
   (await beatPresentKeys(start, end, ids).catch(() => [])).forEach(k => ctx.present.add(k)); // Beat visit = present (client 2026-11-13)
@@ -18868,7 +18904,8 @@ app.get('/api/employees/:id', requireAuth, async (req, res) => {
       viewer ? db.query('SELECT h.old_salary, h.new_salary, h.changed_at, c.name AS changed_by_name FROM employee_salary_history h LEFT JOIN users c ON c.id=h.changed_by WHERE h.user_id=? ORDER BY h.changed_at DESC LIMIT 30', [uid]) : Promise.resolve([[]])
     ])));
     const approved = leaves.filter(l => l.status === 'approved');
-    const ctx = { present: new Set(att.map(a => `${uid}|${a.d}`)), holidays: new Set(hol.map(h => h.d)), leaves: { [uid]: approved.map(l => ({ s: l.start_date, e: l.end_date })) } };
+    const ctx = { present: new Set(att.filter(a => a.time_in).map(a => `${uid}|${a.d}`)), holidays: new Set(hol.map(h => h.d)), leaves: { [uid]: approved.map(l => ({ s: l.start_date, e: l.end_date })) } };
+    await applyAttendanceMarks(ctx.present, mStart, mEnd, [uid]);
     const summary = mStart <= today ? plSalaryFor(u, sp || {}, mStart, mEnd, today, ctx) : { days: 0, present: 0, off: 0, leave: 0, absent: 0, salary: 0 };
     const year = today.slice(0, 4);
     const byType = {};
