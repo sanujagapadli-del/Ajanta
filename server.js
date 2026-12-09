@@ -2656,9 +2656,45 @@ app.get('/api/attendance/analysis', requireAuth, requireAdmin, async (req, res) 
         FROM attendance WHERE time_in IS NOT NULL AND date BETWEEN ? AND ? AND user_id IN (?) ORDER BY date`, [from, to, ids])),
       db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today")
     ]);
-    res.json({ from, to, today, lateAfter: summary.lateAfter,
+    res.json({ from, to, today, lateAfter: summary.lateAfter, shifts: await attnShifts(),
       users: users.map(u => ({ id: u.id, name: u.name, department: u.department || '', att: summary.attendance[u.id] || null })),
       days: days.map(x => ({ u: x.u, d: x.d, tin: x.tin, tout: x.tout || '', mins: x.mins == null ? null : Number(x.mins) })) });
+  } catch (err) { sendServerError(res, err); }
+});
+
+// Duty timings for the analysis' "ghante chahiye vs kiye" (client voice note 2026-12-09: "do time rakho — MDO staff
+// saade nau se saade chhe, 9 ghante; normal staff das se aath, 10 ghante"). Present days × the employee's shift hours =
+// hours due; punch-in → punch-out = hours worked. Stored in app_settings: { shifts: [{key,label,start,end}], users: {id: key} };
+// anyone not assigned is on the first 'normal' shift.
+const ATTN_SHIFTS_SETTING = 'attn_shifts';
+const ATTN_SHIFTS_DEFAULT = [{ key: 'normal', label: 'Normal staff', start: '10:00', end: '20:00' }, { key: 'mdo', label: 'MDO staff', start: '09:30', end: '18:30' }];
+async function attnShifts() {
+  let v = null;
+  try { v = JSON.parse(await getAppSetting(ATTN_SHIFTS_SETTING) || 'null'); } catch (_) { v = null; }
+  const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const shifts = ATTN_SHIFTS_DEFAULT.map(d => { const s = ((v && v.shifts) || []).find(x => x && x.key === d.key) || {};
+    return { key: d.key, label: String(s.label || d.label).slice(0, 40), start: hm.test(s.start) ? s.start : d.start, end: hm.test(s.end) ? s.end : d.end }; });
+  const users = {};
+  Object.entries((v && v.users) || {}).forEach(([id, k]) => { if (shifts.some(s => s.key === k) && k !== 'normal') users[id] = k; });
+  return { shifts, users };
+}
+app.put('/api/attendance/shifts', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {}, cur = await attnShifts(), hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (Array.isArray(b.shifts)) for (const s of b.shifts) {
+      const t = cur.shifts.find(x => x.key === (s && s.key));
+      if (!t) continue;
+      if (!hm.test(s.start || '') || !hm.test(s.end || '') || s.end <= s.start) return res.status(400).json({ error: `${t.label}: start / end time sahi do (end start ke baad)` });
+      t.start = s.start; t.end = s.end;
+      if (s.label && String(s.label).trim()) t.label = String(s.label).trim().slice(0, 40);
+    }
+    if (b.userId != null) {
+      const id = parseInt(b.userId, 10);
+      if (!id || !cur.shifts.some(s => s.key === b.shift)) return res.status(400).json({ error: 'Employee / shift sahi chunein' });
+      if (b.shift === 'normal') delete cur.users[id]; else cur.users[id] = b.shift;
+    }
+    await setAppSetting(ATTN_SHIFTS_SETTING, JSON.stringify(cur));
+    res.json({ success: true, ...cur });
   } catch (err) { sendServerError(res, err); }
 });
 
