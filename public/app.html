@@ -9490,7 +9490,7 @@ async function loadAttendanceHistory() {
 
 // ── 📊 Attendance Analysis (client video 2026-12-07: "kitne ghante aa rahe hain, kaun har Monday late aa raha hai").
 // Same From / To / Employee as the list. Late = punch-in after the MIS "late after" time (default 10:00).
-let attnAna = null, attnAnaShort = 8, attnAnaSort = 'late', attnShiftEdit = false;
+let attnAna = null, attnAnaShort = 8, attnAnaSort = 'gap', attnShiftEdit = false, attnAnaDetail = false;
 const ATTN_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 async function loadAttnAnalysis() {
   const from = document.getElementById('attnHistFrom').value, to = document.getElementById('attnHistTo').value;
@@ -9568,6 +9568,7 @@ function renderAttnAnalysis() {
   const th = 'padding:8px 8px;font-size:10.5px;font-weight:800;color:var(--gray-500);text-transform:uppercase;background:var(--gray-50);text-align:right;white-space:nowrap';
   const td = 'padding:7px 8px;font-size:12.5px;border-top:1px solid var(--gray-100);text-align:right;white-space:nowrap';
   const dowCols = [1, 2, 3, 4, 5, 6, 0];
+  if (!attnAnaDetail) { wrap.innerHTML = attnAnaSimpleHtml(d, rows, all, teamDue, teamDone); return; }
   wrap.innerHTML = `
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
       ${card('Ghante kiye / chahiye', `${Math.round(teamDone / 60)}h / ${Math.round(teamDue / 60)}h`, `${teamDue ? Math.round(teamDone * 100 / teamDue) + '% · ' : ''}present din × shift ghante · avg ${attnHrs(teamAvg)} / din`, teamDone < teamDue ? 'var(--color-danger)' : 'var(--color-success-text)')}
@@ -9581,22 +9582,19 @@ function renderAttnAnalysis() {
     <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--gray-100);font-size:12.5px">
         <b>${fmtDateDMY(d.from)} – ${fmtDateDMY(d.to)}</b>
-        <span title="Is time ke baad punch-in = late. MIS me bhi yahi lagta hai.">Late after <input id="attnLateAfter" type="time" value="${esc(d.lateAfter)}" style="padding:4px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/> <button class="btn btn-sm btn-outline" onclick="saveAttnLateAfter(this)">✓</button></span>
+        <button class="btn btn-sm btn-outline" onclick="attnAnaDetail=false;renderAttnAnalysis()">← Aasaan view</button>
         <span style="margin-left:auto">Sort: <select onchange="attnAnaSort=this.value;renderAttnAnalysis()" style="padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:12.5px">
           ${[['late', 'Sabse zyada late'], ['gap', 'Sabse zyada ghante kam'], ['lesshours', 'Sabse kam ghante'], ['hours', 'Sabse zyada ghante'], ['absent', 'Sabse zyada absent'], ['noout', 'Punch-out nahi'], ['name', 'Naam']].map(([v, l]) => `<option value="${v}" ${attnAnaSort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
         <span>Kam ghante = <input type="number" min="1" max="16" value="${attnAnaShort}" onchange="attnAnaShort=Math.max(1,Number(this.value)||8);renderAttnAnalysis()" style="width:52px;padding:5px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/> h se kam</span>
-        <button class="btn btn-sm btn-outline" onclick="attnShiftEdit=!attnShiftEdit;renderAttnAnalysis()" title="Duty timing — isi se 'ghante chahiye' banta hai">⏰ Shift timing</button>
+        <button class="btn btn-sm btn-outline" onclick="attnShiftEdit=!attnShiftEdit;renderAttnAnalysis()" title="Duty timing + late kab maane">⏰ Shift / Late time</button>
         <button class="btn btn-sm btn-outline" onclick="exportAttnAnalysis()">⬇ Excel</button>
       </div>
-      ${attnShiftEdit ? `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--gray-100);background:var(--gray-50);font-size:12.5px">
-        ${d.shifts.shifts.map(s => `<span><b>${esc(s.label)}</b> <input id="attnSh_${s.key}_s" type="time" value="${esc(s.start)}" style="padding:4px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/> se <input id="attnSh_${s.key}_e" type="time" value="${esc(s.end)}" style="padding:4px 6px;border:1.5px solid var(--gray-200);border-radius:8px"/></span>`).join('')}
-        <button class="btn btn-sm btn-primary" onclick="saveAttnShiftTimes(this)">Save</button>
-        <span style="color:var(--gray-500)">Har employee ki shift neeche table me 'Shift' column se chunein.</span></div>` : ''}
+      ${attnShiftEdit ? attnShiftPanel(d, rows) : ''}
       <div class="mis-table-wrap" style="overflow:auto;max-height:640px"><table style="width:100%;border-collapse:separate;border-spacing:0">
         <thead><tr><th style="${th};text-align:left;position:sticky;left:0">Employee</th><th style="${th}">Present</th><th style="${th}">Absent</th><th style="${th}">Leave</th>
           <th style="${th}">Late</th>${dowCols.map(i => `<th style="${th}" title="${ATTN_DOW[i]} ko kitni baar late / kitne din aaye">${ATTN_DOW[i]}</th>`).join('')}
           <th style="${th}">Avg In</th><th style="${th}">Avg Out</th><th style="${th}">Total ghante</th><th style="${th}">Avg / din</th><th style="${th}">&lt; ${attnAnaShort}h</th><th style="${th}">No Out</th>
-          <th style="${th};text-align:left">Shift</th><th style="${th}" title="Present din × shift ke ghante">Chahiye</th><th style="${th}" title="Punch-in se punch-out — punch-out nahi to 0">Kiye</th><th style="${th}">Kam / Zyada</th></tr></thead>
+          <th style="${th}" title="Present din × shift ke ghante">Chahiye</th><th style="${th}" title="Punch-in se punch-out — punch-out nahi to 0">Kiye</th><th style="${th}">Kam / Zyada</th></tr></thead>
         <tbody>${rows.map(r => `<tr style="cursor:pointer" onclick="attnAnaOpen(${r.u.id})" title="Click — iske din-wise punch dekhein">
           <td style="${td};text-align:left;position:sticky;left:0;background:var(--surface)"><b>${esc(r.u.name)}</b><div style="font-size:10.5px;color:var(--gray-500)">${esc(r.u.department)}</div></td>
           <td style="${td};font-weight:700">${r.present}</td><td style="${td};color:${r.att && r.att.absent ? 'var(--color-danger)' : 'var(--gray-400)'}">${r.att ? r.att.absent : '—'}</td><td style="${td}">${r.att ? r.att.leave : '—'}</td>
@@ -9605,11 +9603,79 @@ function renderAttnAnalysis() {
           <td style="${td};color:${r.avgIn != null && r.avgIn > attnMin(d.lateAfter) ? 'var(--color-danger)' : 'var(--gray-800)'}">${attnHm(r.avgIn)}</td><td style="${td}">${attnHm(r.avgOut)}</td>
           <td style="${td};font-weight:700">${attnHrs(r.totalMins)}</td><td style="${td};font-weight:800;color:${r.avgMins != null && r.avgMins < attnAnaShort * 60 ? 'var(--color-warning-text)' : 'var(--gray-900)'}">${attnHrs(r.avgMins)}</td>
           <td style="${td};color:${r.shortDays ? 'var(--color-warning-text)' : 'var(--gray-400)'}">${r.shortDays}</td><td style="${td};color:${r.noOut ? 'var(--color-danger)' : 'var(--gray-400)'}">${r.noOut}</td>
-          <td style="${td};text-align:left" onclick="event.stopPropagation()"><select onchange="saveAttnShift(${r.u.id}, this.value, this)" style="padding:4px 6px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:12px">${d.shifts.shifts.map(s => `<option value="${s.key}" ${s.key === r.shift.key ? 'selected' : ''}>${esc(s.label)} (${attnHm(attnMin(s.start))}–${attnHm(attnMin(s.end))})</option>`).join('')}</select></td>
           <td style="${td}">${r.dueDays ? attnHrs(r.dueMins) : '—'}${r.dueDays ? `<div style="font-size:10px;color:var(--gray-500)">${r.dueDays} din × ${attnHrs(r.perDay)}</div>` : ''}</td>
           <td style="${td};font-weight:700">${r.dueDays ? attnHrs(r.doneMins) : '—'}${r.noOut ? `<div style="font-size:10px;color:var(--color-danger)">${r.noOut} din punch-out nahi = 0</div>` : ''}</td>
           <td style="${td};font-weight:900;color:${r.dueDays ? gapCol(r.gapMins) : 'var(--gray-400)'}">${r.dueDays ? gapTxt(r.gapMins) : '—'}${r.dueMins ? `<div style="font-size:10px;font-weight:600;color:var(--gray-500)">${Math.round(r.doneMins * 100 / r.dueMins)}%</div>` : ''}</td></tr>`).join('')}</tbody></table></div>
       <div style="padding:8px 12px;font-size:11px;color:var(--gray-500)">Late = ${d.lateAfter} ke baad punch-in (MIS wali setting). Mon…Sun = us din kitni baar late / kitne din aaye; laal = us din aksar late. Ghante = punch-in se punch-out (jin din punch-out hua). Chahiye = present din × shift ke ghante; jis din punch-out nahi kiya us din 0 ghante gine; aaj ka din poora hone ke baad gina jayega. Absent / Leave = MIS jaisa (week-off, chhutti, approved leave chhod ke).</div>
+    </div>`;
+}
+// Settings box (both views): the two duty timings, the late time, and each employee's shift.
+function attnShiftPanel(d, rows) {
+  const inp = 'padding:5px 7px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:13px';
+  return `<div style="padding:12px 14px;border-bottom:1px solid var(--gray-100);background:var(--gray-50);font-size:13px;line-height:1.7">
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      ${d.shifts.shifts.map(s => `<span><b>${esc(s.label)}:</b> <input id="attnSh_${s.key}_s" type="time" value="${esc(s.start)}" style="${inp}"/> se <input id="attnSh_${s.key}_e" type="time" value="${esc(s.end)}" style="${inp}"/></span>`).join('')}
+      <button class="btn btn-sm btn-primary" onclick="saveAttnShiftTimes(this)">Timing save</button></div>
+    <div style="margin-top:8px"><b>Late kab maane:</b> <input id="attnLateAfter" type="time" value="${esc(d.lateAfter)}" style="${inp}"/> ke baad aaye to late <button class="btn btn-sm btn-outline" onclick="saveAttnLateAfter(this)">Save</button> <span style="color:var(--gray-500)">(MIS me bhi yahi)</span></div>
+    <div style="margin-top:8px"><b>Kaun kis shift me:</b></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 14px">
+      ${rows.map(r => `<label style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(r.u.name)}</span><select onchange="saveAttnShift(${r.u.id}, this.value, this)" style="${inp}">${d.shifts.shifts.map(s => `<option value="${s.key}" ${s.key === r.shift.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>`).join('')}</div></div>`;
+}
+// Aasaan view (client 2026-12-10: "clear samajh nahi aa raha, easy banao") — the default: 4 plain cards and one row
+// per employee with just Aaye / Late / Kaam ke ghante and a "Kya dhyaan dein" list. Weekday / avg columns are in Poori detail.
+function attnAnaSimpleHtml(d, rows, all, due, done) {
+  const sum = f => all.reduce((a, r) => a + (f(r) || 0), 0), H = m => Math.round(m / 60);
+  const pct = due ? Math.round(done * 100 / due) : null;
+  const card = (icon, label, value, sub, color) => `<div style="flex:1;min-width:170px;background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:12px 14px"><div style="font-size:13px;font-weight:700;color:var(--gray-600)">${icon} ${label}</div><div style="font-size:26px;font-weight:900;color:${color}">${value}</div><div style="font-size:12px;color:var(--gray-500)">${sub}</div></div>`;
+  const th = 'padding:9px 10px;font-size:12px;font-weight:800;color:var(--gray-600);background:var(--gray-50);text-align:left;white-space:nowrap';
+  const td = 'padding:9px 10px;font-size:13px;border-top:1px solid var(--gray-100);vertical-align:top';
+  const small = 'font-size:11.5px;color:var(--gray-500)';
+  const chip = (t, bg, fg) => `<span style="display:inline-block;margin:0 4px 4px 0;padding:2px 8px;border-radius:999px;background:${bg};color:${fg};font-size:12px;font-weight:700;white-space:nowrap">${t}</span>`;
+  const red = ['#fee2e2', '#b91c1c'], amber = ['#fef3c7', '#92400e'];
+  const notes = r => {
+    const a = [], absent = (r.att && r.att.absent) || 0;
+    if (r.noOut) a.push(chip(`❗ ${r.noOut} din punch-out nahi kiya`, ...red));
+    if (r.daily) a.push(chip(`🔴 Roz late aata hai (~${Math.round(r.avgLateBy)} min)`, ...red));
+    else if (r.habit.length) a.push(chip(`📅 Har ${r.habit.map(h => h.day).join(' / ')} late`, ...amber));
+    else if (r.late >= 3) a.push(chip(`🕙 ${r.late} din late`, ...amber));
+    const workGap = r.gapMins + r.noOut * r.perDay; // shortfall on days that do have a punch-out
+    if (workGap < -60 * 3) a.push(chip(`⏱ Punch-out wale din bhi ${H(-workGap)} ghante kam`, ...amber));
+    if (absent >= 3) a.push(chip(`🚫 ${absent} din absent`, ...red));
+    return a.length ? a.join('') : chip('✅ Sab theek', '#dcfce7', '#166534');
+  };
+  const bar = r => {
+    if (!r.dueMins) return '<span style="color:var(--gray-400)">—</span>';
+    const p = Math.round(r.doneMins * 100 / r.dueMins), col = p >= 95 ? '#16a34a' : p >= 75 ? '#d97706' : '#dc2626';
+    return `<div style="display:flex;justify-content:space-between;gap:8px"><b>${H(r.doneMins)} / ${H(r.dueMins)} ghante</b><b style="color:${col}">${p}%</b></div>
+      <div style="height:7px;background:var(--gray-100);border-radius:99px;margin:4px 0;overflow:hidden"><div style="height:100%;width:${Math.min(100, p)}%;background:${col}"></div></div>
+      <div style="${small}">${r.gapMins < 0 ? `${H(-r.gapMins)} ghante kam` : 'Poore ✓'} · ${esc(r.shift.label)} ${H(r.perDay)} ghante/din</div>`;
+  };
+  return `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      ${card('⏱', 'Kaam ke ghante', pct == null ? '—' : pct + '%', `${H(done)} ghante kiye, ${H(due)} chahiye the`, pct != null && pct < 90 ? 'var(--color-danger)' : 'var(--color-success-text)')}
+      ${card('🕙', 'Late aaye', sum(r => r.late) + ' baar', `${attnHm(attnMin(d.lateAfter))} ke baad aaye`, 'var(--color-danger)')}
+      ${card('❗', 'Punch-out bhool gaye', sum(r => r.noOut) + ' din', 'in dino ke ghante 0 gine gaye', 'var(--color-warning-text)')}
+      ${card('🚫', 'Absent', sum(r => r.att && r.att.absent) + ' din', 'bina chhutti ke nahi aaye', 'var(--gray-900)')}
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--gray-100);font-size:13px">
+        <b>${fmtDateDMY(d.from)} – ${fmtDateDMY(d.to)}</b>
+        <select onchange="attnAnaSort=this.value;renderAttnAnalysis()" style="margin-left:auto;padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:13px">
+          ${[['gap', 'Sabse kam kaam pehle'], ['late', 'Sabse zyada late pehle'], ['noout', 'Punch-out bhoolne wale pehle'], ['absent', 'Sabse zyada absent pehle'], ['name', 'Naam se']].map(([v, l]) => `<option value="${v}" ${attnAnaSort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="btn btn-sm btn-outline" onclick="attnShiftEdit=!attnShiftEdit;renderAttnAnalysis()">⏰ Shift / Late time</button>
+        <button class="btn btn-sm btn-outline" onclick="attnAnaDetail=true;renderAttnAnalysis()">📋 Poori detail</button>
+        <button class="btn btn-sm btn-outline" onclick="exportAttnAnalysis()">⬇ Excel</button>
+      </div>
+      ${attnShiftEdit ? attnShiftPanel(d, rows) : ''}
+      <div class="mis-table-wrap" style="overflow:auto;max-height:680px"><table style="width:100%;border-collapse:separate;border-spacing:0">
+        <thead><tr><th style="${th}">Employee</th><th style="${th}">Kitne din aaye</th><th style="${th}">Late</th><th style="${th};min-width:200px">Kaam ke ghante</th><th style="${th}">Kya dhyaan dein</th></tr></thead>
+        <tbody>${rows.map(r => `<tr style="cursor:pointer" onclick="attnAnaOpen(${r.u.id})" title="Click — iske din-wise punch dekhein">
+          <td style="${td}"><b>${esc(r.u.name)}</b><div style="${small}">${esc(r.u.department || '')}</div></td>
+          <td style="${td}"><b>${r.present} din</b>${r.att ? `<div style="${small}"><span style="color:${r.att.absent ? 'var(--color-danger)' : 'inherit'}">${r.att.absent} absent</span> · ${r.att.leave} chhutti</div>` : ''}</td>
+          <td style="${td}">${r.late ? `<b style="color:var(--color-danger)">${r.late} din</b><div style="${small}">aksar ~${Math.round(r.avgLateBy)} min der</div>` : r.present ? '<b style="color:var(--color-success-text)">✓ Time pe</b>' : '—'}</td>
+          <td style="${td}">${bar(r)}</td>
+          <td style="${td}">${r.present ? notes(r) : '<span style="color:var(--gray-400)">Is range me nahi aaye</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <div style="padding:10px 12px;font-size:12px;color:var(--gray-600);line-height:1.6;background:var(--gray-50)"><b>Kaise padhein:</b> Kaam ke ghante = punch-in se punch-out tak. Chahiye = jitne din aaye × shift ke ghante. Jis din punch-out nahi kiya, us din ke ghante 0 gine jaate hain — isliye roz punch-out zaroor karwayein. Kisi naam par click karein to uske din-wise punch dikhenge.</div>
     </div>`;
 }
 async function saveAttnLateAfter(btn) {
