@@ -26220,7 +26220,8 @@ function renderLeadReports() {
     } else if (l.stage === 'call') {
       if (!l.callCount) {
         noCallLive.push(l);
-        const d = leadDaysSince(l.createdAt);
+        // First call date picked on the form (client 2026-12-11) — late only from that day, not from the entry day.
+        const d = l.nextCall ? (l.nextCall < today ? leadDaysSince(l.nextCall) + 1 : 0) : leadDaysSince(l.createdAt);
         if (d >= 2) attention.push({ l, why: `Call hi nahi hua — ${d} din se`, days: d, kind: 'nocall' });
       } else if (l.nextCall && l.nextCall < today) {
         const d = leadDaysSince(l.nextCall);
@@ -26642,6 +26643,7 @@ async function openNewLeadModal(opts = {}) {
       <div>${L('Market')}<input id="nlMarket" placeholder="e.g. Kishanpole Bazar" style="${CHQ_INPUT}"/></div>
     </div>
     <div id="nlBeatWrap">${L('Beat day (counter is din ki beat me judega)', !!_nlBeat)}<select id="nlBeatDay" style="${CHQ_INPUT}"><option value="">${_nlBeat ? '— Beat day chunein —' : '— Beat me nahi —'}</option>${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Upcountry'].map(x => `<option ${opts.beatDay === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    ${L('Pehli call kab karni hai?')}<input id="nlFirstCall" type="date" min="${leadToday || scotTodayYmd()}" value="${ymdAddDaysLocal(leadToday || scotTodayYmd(), 1)}" style="${CHQ_INPUT}"/>
     ${L('Requirement (product)')}${leadReqSelectHtml('nlReqCat', '')}
     ${L('Note')}<textarea id="nlReq" rows="2" placeholder="e.g. 10 piece chahiye · catalogue maanga" style="${CHQ_INPUT};resize:vertical"></textarea>
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;margin-bottom:8px;cursor:pointer"><input type="checkbox" id="nlIsRef" onchange="document.getElementById('nlRefWrap').style.display=this.checked?'':'none';if(this.checked)loadO2dCounterNames()"/> Ye dealer kisi dealer ke reference se aaya hai</label>
@@ -26670,7 +26672,7 @@ async function submitNewLead(force) {
   const typeEl = document.querySelector('#nlType .tab.active');
   const v = id => document.getElementById(id).value.trim();
   const body = { leadType: typeEl ? typeEl.dataset.v : '', source: v('nlSource'), shopName: v('nlShop'), contactName: v('nlContact'), mobile: v('nlMobile'),
-    city: v('nlCity'), area: v('nlArea'), market: v('nlMarket'), reqCategory: v('nlReqCat'), requirement: v('nlReq'), cardPhoto: document.getElementById('nlCard').dataset.compressed || '', force: !!force };
+    city: v('nlCity'), area: v('nlArea'), market: v('nlMarket'), reqCategory: v('nlReqCat'), requirement: v('nlReq'), cardPhoto: document.getElementById('nlCard').dataset.compressed || '', firstCall: v('nlFirstCall'), force: !!force };
   if (leadMe.seeAll && v('nlSalesman')) body.salesmanUserId = Number(v('nlSalesman'));
   if (body.leadType === 'Outgoing') body.beatDay = v('nlBeatDay');
   if (_nlBeat) {

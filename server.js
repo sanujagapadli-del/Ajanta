@@ -17760,7 +17760,7 @@ function leadTasks(l, doersMap) {
   const mk = (key, planned, doers, extra) => ({ key, n: step(key).n, label: step(key).label, tat: step(key).tat, planned, doers, ...extra });
   if (stage === 'call') {
     const planned = l.next_call || ymdAddDays(String(l.created_at_ymd), 1);
-    return [mk('call', planned, doersMap[1] || [], { recall: !!l.next_call })];
+    return [mk('call', planned, doersMap[1] || [], { recall: !!l.next_call && +l.call_count > 0 })];
   }
   if (stage === 'schedule') return [mk('schedule', String(l.visit_needed_ymd || l.created_at_ymd), doersMap[2] || [])];
   if (stage === 'visit') return [mk('visit', l.visit_date, l.visit_user_id ? [{ id: l.visit_user_id, name: l.visit_user_name || '' }] : [])];
@@ -17971,7 +17971,11 @@ app.post('/api/lead-fms', requireAuth, async (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [code, leadType, leadStr(b.source, 40) || (leadType === 'Outgoing' ? 'Market Visit' : null), shop, contact, mobile,
         leadStr(b.city, 255), leadStr(b.area, 255), leadStr(b.market, 120), leadStr(b.reqCategory, 100), leadStr(b.requirement, 1000), leadStr(b.refDealer, 255), card, sid || null, sname, req.session.userId]);
-    await logLeadEvent(r.insertId, 'created', [leadType, b.source, b.reqCategory, b.requirement].filter(Boolean).join(' · '), req.session.userId);
+    // First call date picked on the form (client 2026-12-11: "lead form bharte time bhi first call ki date select
+    // krne ka option do"). Stored as next_call, which is the call step's planned date; tomorrow (the old default) is left blank.
+    const firstCall = leadYmd(b.firstCall);
+    if (firstCall) await db.query('UPDATE leads SET next_call=? WHERE id=? AND ? >= CURDATE() AND ? <> DATE_ADD(CURDATE(), INTERVAL 1 DAY)', [firstCall, r.insertId, firstCall, firstCall]);
+    await logLeadEvent(r.insertId, 'created', [leadType, b.source, b.reqCategory, b.requirement, firstCall ? 'first call ' + firstCall : ''].filter(Boolean).join(' · '), req.session.userId);
     // New counter from Beat (client list 2026-11-25 #3): an Outgoing lead with a beat day also goes on that
     // salesman's beat list, so the next visits are ticked in Beat (MECA: this lead = NBD visit, later ones CRR).
     const beatDay = leadType === 'Outgoing' ? leadStr(b.beatDay, 30) : null;
