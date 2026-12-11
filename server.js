@@ -17760,7 +17760,11 @@ function leadTasks(l, doersMap) {
   const mk = (key, planned, doers, extra) => ({ key, n: step(key).n, label: step(key).label, tat: step(key).tat, planned, doers, ...extra });
   if (stage === 'call') {
     const planned = l.next_call || ymdAddDays(String(l.created_at_ymd), 1);
-    return [mk('call', planned, doersMap[1] || [], { recall: !!l.next_call && +l.call_count > 0 })];
+    // Whoever entered the lead can call it too (client video 2026-12-11: Priyanka called her own lead L-135 but
+    // only got "Sirf remark"), so it also lands in their Action Queue on the call date.
+    const doers = (doersMap[1] || []).slice();
+    if (l.created_by && !doers.some(d => Number(d.id) === Number(l.created_by))) doers.push({ id: l.created_by, name: l.created_by_name || '' });
+    return [mk('call', planned, doers, { recall: !!l.next_call && +l.call_count > 0 })];
   }
   if (stage === 'schedule') return [mk('schedule', String(l.visit_needed_ymd || l.created_at_ymd), doersMap[2] || [])];
   if (stage === 'visit') return [mk('visit', l.visit_date, l.visit_user_id ? [{ id: l.visit_user_id, name: l.visit_user_name || '' }] : [])];
@@ -18012,7 +18016,7 @@ app.put('/api/lead-fms/:id/action/:action', requireAuth, async (req, res) => {
     let note = '';
 
     if (action === 'call') {
-      if (!needStep(1)) return;
+      if (Number(l.created_by) !== Number(uid) && !needStep(1)) return;
       if (stage !== 'call') return fail('This lead is not waiting for a call — refresh');
       const outcome = LEAD_CALL_OUTCOMES[b.outcome];
       if (!outcome) return fail('Select what the dealer said');
@@ -18094,8 +18098,13 @@ app.put('/api/lead-fms/:id/action/:action', requireAuth, async (req, res) => {
       const remark = leadStr(b.remark, 500);
       if (!remark) return fail('Remark likhein');
       if (!acc.seeAll && !acc.mySteps.size && Number(l.created_by) !== uid && Number(l.visit_user_id) !== uid && Number(l.salesman_user_id) !== uid) return fail('Is lead par aapka kaam nahi', 403);
-      await logLeadEvent(l.id, 'note', remark, uid);
-      await db.query('UPDATE leads SET updated_at=NOW() WHERE id=?', [l.id]);
+      // Optional "Agli call kab?" with the remark (client video 2026-12-11: "yahan bhi calendar set karo, do din
+      // baad ki date, phir us din dikhaye") — the talk counts as a call and the call comes back on that date.
+      const nc = stage === 'call' ? leadYmd(b.nextCall) : null;
+      if (nc && nc < await chequeTodayYmd()) return fail('Agli call ki date aaj ya aage ki chunein');
+      await logLeadEvent(l.id, 'note', remark + (nc ? ' · next call ' + nc : ''), uid);
+      if (nc) await db.query("UPDATE leads SET call_count=call_count+1, last_call_at=NOW(), call_outcome='Baad Me Call Karo', call_remark=?, next_call=?, updated_at=NOW() WHERE id=?", [remark, nc, l.id]);
+      else await db.query('UPDATE leads SET updated_at=NOW() WHERE id=?', [l.id]);
     } else return fail('Unknown action');
 
     const fresh = await loadLead(l.id);

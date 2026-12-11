@@ -26072,6 +26072,7 @@ function leadStageBadge(l) {
 }
 const leadTypeBadge = l => `<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:8px;white-space:nowrap;background:${l.leadType === 'Incoming' ? 'var(--color-primary-light)' : 'var(--color-warning-bg)'};color:${l.leadType === 'Incoming' ? 'var(--color-primary)' : 'var(--color-warning-text)'}">${l.leadType === 'Incoming' ? '⬇ In' : '⬆ Out'}</span>`;
 function leadCanDo(t) {
+  if (t.key === 'call' && (t.doers || []).some(d => ME && Number(d.id) === Number(ME.id))) return true; // own lead
   if (t.key === 'visit') return (t.doers || []).some(d => ME && Number(d.id) === Number(ME.id)) || leadMe.mySteps.includes(2);
   return leadMe.mySteps.includes(t.n);
 }
@@ -26157,6 +26158,7 @@ function openLeadQuick(id) {
     ${forms ? `<div style="${CHQ_LABEL};margin-bottom:6px">Status badlo</div>${forms}` : '<div style="font-size:12.5px;color:var(--gray-500);margin-bottom:10px">Is step ka kaam aapke paas nahi — sirf remark likh sakte hain.</div>'}
     <div style="${CHQ_LABEL};margin:6px 0">Sirf remark</div>
     <textarea id="lead_${l.id}_note_remark" rows="2" placeholder="Kya baat hui / aage kya karna hai" style="${CHQ_INPUT};resize:vertical"></textarea>
+    ${l.stage === 'call' ? `<div style="${CHQ_LABEL}">📅 Agli call kab? (zaroori nahi — date chunoge to us din call phir aayegi)</div><input id="lead_${l.id}_note_nc" type="date" min="${leadToday}" style="${CHQ_INPUT}"/>` : ''}
     <button class="btn btn-outline" style="width:100%;justify-content:center" onclick="submitLeadAction(${l.id},'note',this)">💬 Remark save karo</button>
     <div style="text-align:right;margin-top:8px"><a href="#" onclick="closeModal('leadQuickModal');openLeadDetail(${l.id});return false" style="font-size:12px">Poori detail / history →</a></div>`, 520);
   if ((l.tasks || []).some(t => t.key === 'schedule' && leadCanDo(t))) leadFillSalesmen(l);
@@ -26857,7 +26859,7 @@ async function submitLeadAction(id, kind, btnEl, preset) {
     body = { outcome: g('visit', 'outcome'), remark: g('visit', 'remark'), orderAmt: g('visit', 'amt'), nextVisitDate: g('visit', 'nv'), photo: (photoEl && photoEl.dataset.compressed) || '' };
     if (!body.outcome) { showToast('Visit me kya hua — select karein', 'error'); return; }
   } else if (kind === 'note') {
-    body = { remark: g('note', 'remark') };
+    body = { remark: g('note', 'remark'), nextCall: g('note', 'nc') };
     if (!body.remark) { showToast('Remark likhein', 'error'); return; }
   } else if (kind === 'edit') {
     const e = s => document.getElementById(`leadE_${id}_${s}`).value.trim();
