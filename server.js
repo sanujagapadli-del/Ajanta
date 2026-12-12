@@ -15235,6 +15235,113 @@ async function beatCanEditCounter(req, counterId) {
   return false;
 }
 
+// ── 📅 Beat Monthly Plan (client voice note 2026-12-12) — per salesman, per day: Jaipur Beat (regular) / Leave /
+// Upcountry + town (town list grows: "nayi upcountry create karne ka option"). Planned first, then Actual (gaya /
+// nahi gaya); a regular day with beat visits counts as gaya on its own. The analysis shows per town how often it was
+// planned / visited in the range and which towns are being missed.
+let _beatPlanOk = false;
+async function beatPlanTables() {
+  if (_beatPlanOk) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS beat_towns (
+    id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(120) NOT NULL, active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by INT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_town (name)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`CREATE TABLE IF NOT EXISTS beat_day_plan (
+    id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, plan_date DATE NOT NULL, plan VARCHAR(10) NOT NULL,
+    town_id INT NULL, actual VARCHAR(10) NULL, note VARCHAR(255) NULL, updated_by INT,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_user_day (user_id, plan_date), INDEX (plan_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  _beatPlanOk = true;
+}
+const BEAT_PLANS = ['regular', 'leave', 'up'];
+const BEAT_VISITED_SQL = "(e.order_amt > 0 OR e.collection_amt > 0 OR (e.visit IS NOT NULL AND e.visit <> '' AND e.visit NOT REGEXP '^(no|nahi|out)'))";
+async function beatPlanUserFor(req, wanted) {
+  const all = await beatCanSeeAll(req);
+  return { all, uid: all ? (Number(wanted) || null) : Number(req.session.userId) };
+}
+// Beat visits per day for one salesman (or everyone) — { 'uid|ymd': n }.
+async function beatVisitsByDay(from, to, uid) {
+  const [rows] = await db.query(`SELECT c.user_id AS u, DATE_FORMAT(e.entry_date,'%Y-%m-%d') AS d, COUNT(*) AS n FROM beat_entries e JOIN beat_counters c ON c.id=e.counter_id
+    WHERE e.entry_date BETWEEN ? AND ? AND ${BEAT_VISITED_SQL} ${uid ? 'AND c.user_id=?' : ''} GROUP BY c.user_id, e.entry_date`, uid ? [from, to, uid] : [from, to]);
+  const out = {}; rows.forEach(r => { out[`${r.u}|${r.d}`] = Number(r.n); }); return out;
+}
+app.get('/api/beat/plan', requireAuth, async (req, res) => {
+  try {
+    await beatTables(); await beatPlanTables();
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : null;
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    const m = month || today.slice(0, 7), from = `${m}-01`, to = ymdAddDays(ymdAddDays(`${m}-01`, 40).slice(0, 7) + '-01', -1);
+    const { all, uid: want } = await beatPlanUserFor(req, req.query.userId);
+    let users = [];
+    if (all) [users] = await db.query(`SELECT u.id, u.name, (SELECT COUNT(*) FROM beat_counters c WHERE c.user_id=u.id AND c.active=1) AS counters FROM users u
+      WHERE u.is_active=1 AND (u.role IS NULL OR u.role NOT IN ('vendor')) ORDER BY counters=0, u.name`);
+    const uid = want || (users[0] && users[0].id) || Number(req.session.userId);
+    const [days] = await db.query(`SELECT DATE_FORMAT(p.plan_date,'%Y-%m-%d') AS d, p.plan, p.town_id AS townId, t.name AS town, p.actual, p.note
+      FROM beat_day_plan p LEFT JOIN beat_towns t ON t.id=p.town_id WHERE p.user_id=? AND p.plan_date BETWEEN ? AND ?`, [uid, from, to]);
+    const [towns] = await db.query('SELECT id, name FROM beat_towns WHERE active=1 ORDER BY name');
+    const v = await beatVisitsByDay(from, to, uid), visits = {};
+    Object.entries(v).forEach(([k, n]) => { visits[k.split('|')[1]] = n; });
+    const [hol] = await db.query("SELECT DATE_FORMAT(date,'%Y-%m-%d') AS d, name FROM holidays WHERE date BETWEEN ? AND ?", [from, to]).catch(() => [[]]);
+    res.json({ month: m, today, userId: uid, canSeeAll: all, users, days, towns, visits, holidays: hol });
+  } catch (err) { sendServerError(res, err); }
+});
+app.put('/api/beat/plan', requireAuth, async (req, res) => {
+  try {
+    await beatPlanTables();
+    const b = req.body || {};
+    const { all, uid: want } = await beatPlanUserFor(req, b.userId);
+    const uid = want || Number(req.session.userId);
+    if (!all && uid !== Number(req.session.userId)) return res.status(403).json({ error: 'Sirf apna plan bhar sakte hain' });
+    const date = leadYmd(b.date);
+    if (!date) return res.status(400).json({ error: 'Date sahi nahi' });
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    const plan = String(b.plan || '');
+    if (!plan) { await db.query('DELETE FROM beat_day_plan WHERE user_id=? AND plan_date=?', [uid, date]); return res.json({ success: true, removed: true }); }
+    if (!BEAT_PLANS.includes(plan)) return res.status(400).json({ error: 'Plan chunein' });
+    const townId = plan === 'up' ? Number(b.townId) || null : null;
+    if (plan === 'up') {
+      if (!townId) return res.status(400).json({ error: 'Upcountry — kahan jaana hai, town chunein' });
+      const [[t]] = await db.query('SELECT id FROM beat_towns WHERE id=?', [townId]);
+      if (!t) return res.status(400).json({ error: 'Town nahi mila' });
+    }
+    const actual = ['gaya', 'nahi'].includes(b.actual) && plan !== 'leave' ? b.actual : null;
+    if (actual && date > today) return res.status(400).json({ error: 'Gaya / nahi gaya aaj ya pichhle din ka hi bhar sakte hain' });
+    const note = leadStr(b.note, 255);
+    await db.query(`INSERT INTO beat_day_plan (user_id, plan_date, plan, town_id, actual, note, updated_by) VALUES (?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE plan=VALUES(plan), town_id=VALUES(town_id), actual=VALUES(actual), note=VALUES(note), updated_by=VALUES(updated_by)`,
+      [uid, date, plan, townId, actual, note, req.session.userId]);
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
+app.post('/api/beat/town', requireAuth, async (req, res) => {
+  try {
+    await beatPlanTables();
+    const name = String((req.body || {}).name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (name.length < 2) return res.status(400).json({ error: 'Town ka naam likhein' });
+    const [[ex]] = await db.query('SELECT id, name, active FROM beat_towns WHERE LOWER(name)=LOWER(?)', [name]);
+    if (ex) { if (!ex.active) await db.query('UPDATE beat_towns SET active=1 WHERE id=?', [ex.id]); return res.json({ success: true, id: ex.id, name: ex.name, existed: true }); }
+    const [r] = await db.query('INSERT INTO beat_towns (name, created_by) VALUES (?,?)', [name, req.session.userId]);
+    res.json({ success: true, id: r.insertId, name });
+  } catch (err) { sendServerError(res, err); }
+});
+// Planned vs actual, per town and per salesman, for [from, to] (default: last 12 months).
+app.get('/api/beat/plan/analysis', requireAuth, async (req, res) => {
+  try {
+    await beatTables(); await beatPlanTables();
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    const to = leadYmd(req.query.to) || today, from = leadYmd(req.query.from) || ymdAddDays(to, -364);
+    const { all, uid } = await beatPlanUserFor(req, req.query.userId);
+    const [rows] = await db.query(`SELECT p.user_id AS u, us.name AS uname, DATE_FORMAT(p.plan_date,'%Y-%m-%d') AS d, p.plan, p.town_id AS townId, t.name AS town, p.actual
+      FROM beat_day_plan p JOIN users us ON us.id=p.user_id LEFT JOIN beat_towns t ON t.id=p.town_id WHERE p.plan_date BETWEEN ? AND ? ${uid ? 'AND p.user_id=?' : ''} ORDER BY p.plan_date`,
+      uid ? [from, to, uid] : [from, to]);
+    const [towns] = await db.query('SELECT id, name FROM beat_towns WHERE active=1 ORDER BY name');
+    const visits = await beatVisitsByDay(from, to, uid);
+    res.json({ from, to, today, canSeeAll: all, userId: uid, towns,
+      rows: rows.map(r => ({ ...r, visits: visits[`${r.u}|${r.d}`] || 0 })) });
+  } catch (err) { sendServerError(res, err); }
+});
+
 app.get('/api/beat', requireAuth, async (req, res) => {
   try {
     await beatTables();

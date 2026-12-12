@@ -2892,6 +2892,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
         <input type="hidden" id="beatMonth"/>
         <input type="date" id="beatDate" onchange="beatDateChanged()" title="Kis din ka beat" style="padding:8px 10px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px"/>
         <input id="beatSearch" placeholder="🔍 Counter name…" oninput="renderBeat()" style="padding:9px 12px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px;min-width:150px"/>
+        <button class="btn btn-outline" id="beatPlanBtn" onclick="beatTogglePlan()" title="Har din ka plan — Jaipur Beat / Leave / Upcountry, phir gaya ya nahi">📅 Monthly Plan</button>
         <button class="btn btn-outline" id="beatReportBtn" onclick="beatToggleReport()">📊 Report</button>
         <button class="btn btn-outline" onclick="navigate('meca', document.getElementById('nav-meca'))" title="Salesman-wise MECA">MECA</button>
       </div>
@@ -23473,6 +23474,7 @@ function beatDow(beatDay) { return { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat
 // Only the picked day opens (client 2026-10-31: "pura week nahi, jis din ka khole usi din ka"); today by default,
 // and the Beat day chip follows that day's weekday.
 async function loadBeat() {
+  if (beatPlanIsOn()) return loadBeatPlan();
   if (document.getElementById('beatReportBtn') && document.getElementById('beatReportBtn').classList.contains('btn-primary')) return loadBeatReport();
   const m = document.getElementById('beatMonth'), dEl = document.getElementById('beatDate');
   if (!dEl.value) { dEl.value = scotTodayYmd(); beatDayFilter = beatAutoDay(dEl.value); }
@@ -23847,10 +23849,165 @@ async function saveBeatLink(counterId, party) {
   loadBeat();
 }
 
+// ── 📅 Beat Monthly Plan (client voice note 2026-12-12: "har mahine ka har salesman ka calendar, har din dropdown —
+// Jaipur Beat regular / Leave / Upcountry; Upcountry par ek aur dropdown kahan jayega, nayi jagah create kar sake;
+// planned aur actual — gaya ya nahi; saal bhar me kitni baar us beat par gaya, kaun se town chhoot rahe hain").
+let beatPlan = null, beatPlanTab = 'cal', beatPlanAna = null, beatPlanAnaUser = '';
+const BP_PLANS = { regular: ['🏙 Jaipur Beat', '#dbeafe', '#1e40af'], leave: ['🌴 Leave', '#fef3c7', '#92400e'], up: ['🚌 Upcountry', '#ede9fe', '#5b21b6'] };
+const beatPlanIsOn = () => { const b = document.getElementById('beatPlanBtn'); return !!(b && b.classList.contains('btn-primary')); };
+function beatPlanOff() { const b = document.getElementById('beatPlanBtn'); if (b) { b.classList.remove('btn-primary'); b.textContent = '📅 Monthly Plan'; } }
+function beatTogglePlan() {
+  const rb = document.getElementById('beatReportBtn');
+  if (rb && rb.classList.contains('btn-primary')) { rb.classList.remove('btn-primary'); rb.textContent = '📊 Report'; }
+  const b = document.getElementById('beatPlanBtn'), on = b.classList.toggle('btn-primary');
+  b.textContent = on ? '📋 Beat grid' : '📅 Monthly Plan';
+  if (on) loadBeatPlan(); else loadBeat();
+}
+async function loadBeatPlan(month) {
+  const wrap = document.getElementById('beatWrap'), sel = document.getElementById('beatUser');
+  const m = month || (beatPlan && beatPlan.month) || (document.getElementById('beatDate').value || scotTodayYmd()).slice(0, 7);
+  wrap.innerHTML = '<div class="empty ui-skel" aria-busy="true">Loading…</div>';
+  const r = await api(`/api/beat/plan?month=${m}${sel && sel.value ? `&userId=${encodeURIComponent(sel.value)}` : ''}`);
+  if (!r || r.error) { wrap.innerHTML = `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  beatPlan = r;
+  if (r.canSeeAll && sel && !sel.options.length) { sel.innerHTML = r.users.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join(''); sel.style.display = ''; }
+  if (r.canSeeAll && sel) sel.value = String(r.userId);
+  if (beatPlanTab === 'ana') loadBeatPlanAna(); else renderBeatPlan();
+}
+function beatPlanHead() {
+  const r = beatPlan, tab = (k, l) => `<button class="btn btn-sm ${beatPlanTab === k ? 'btn-primary' : 'btn-outline'}" onclick="beatPlanTab='${k}';${k === 'ana' ? 'loadBeatPlanAna()' : 'renderBeatPlan()'}">${l}</button>`;
+  return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">${tab('cal', '📅 Calendar')}${tab('ana', '📊 Analysis')}
+    ${beatPlanTab === 'cal' ? `<input type="month" value="${r.month}" onchange="loadBeatPlan(this.value)" style="margin-left:auto;padding:7px 10px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px"/>` : ''}</div>`;
+}
+function beatPlanDays() {
+  const r = beatPlan, [y, mo] = r.month.split('-').map(Number), n = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const byD = Object.fromEntries(r.days.map(x => [x.d, x])), hol = Object.fromEntries((r.holidays || []).map(h => [h.d, h.name]));
+  return Array.from({ length: n }, (_, i) => { const d = `${r.month}-${String(i + 1).padStart(2, '0')}`, dow = new Date(d + 'T00:00:00Z').getUTCDay();
+    return { d, day: i + 1, dow, p: byD[d] || null, hol: hol[d] || (dow === 0 ? 'Sunday' : ''), visits: r.visits[d] || 0 }; });
+}
+// Went? — marked gaya, or a regular day with beat visits. Not went — marked nahi, or a past regular day without visits.
+function bpStatus(p, d, visits, today) {
+  if (!p || p.plan === 'leave') return '';
+  if (p.actual === 'gaya' || (!p.actual && p.plan === 'regular' && visits > 0)) return 'gaya';
+  if (p.actual === 'nahi' || (!p.actual && p.plan === 'regular' && d < today)) return 'nahi';
+  return d <= today ? 'baaki' : '';
+}
+function renderBeatPlan() {
+  const r = beatPlan, wrap = document.getElementById('beatWrap'), days = beatPlanDays(), phone = window.innerWidth < 760;
+  const cnt = { regular: 0, leave: 0, up: 0, gaya: 0, nahi: 0, baaki: 0 }, upTowns = {};
+  days.forEach(x => { if (!x.p) return; cnt[x.p.plan]++; if (x.p.plan === 'up' && x.p.town) upTowns[x.p.town] = (upTowns[x.p.town] || 0) + 1;
+    const st = bpStatus(x.p, x.d, x.visits, r.today); if (st) cnt[st]++; });
+  const empty = days.filter(x => !x.p && !x.hol).length;
+  const sel = 'width:100%;padding:5px 6px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:12.5px;background:var(--surface)';
+  const cell = x => {
+    const p = x.p, c = p ? BP_PLANS[p.plan] : null, st = bpStatus(p, x.d, x.visits, r.today), past = x.d <= r.today;
+    const stBadge = { gaya: ['✓ Gaya', '#166534', '#dcfce7'], nahi: ['✗ Nahi gaya', '#b91c1c', '#fee2e2'], baaki: ['? Gaya ya nahi — bharein', '#92400e', '#fef3c7'] }[st];
+    return `<div style="border:1px solid var(--gray-200);border-radius:10px;padding:7px;background:${c ? c[1] : x.hol ? 'var(--gray-50)' : 'var(--surface)'};min-height:${phone ? 0 : 128}px;${x.d === r.today ? 'outline:2px solid var(--color-primary);' : ''}display:flex;flex-direction:column;gap:5px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px"><b style="font-size:${phone ? 13 : 15}px">${x.day}${phone ? ' ' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][x.dow] : ''}</b><span style="color:var(--gray-500);font-size:11px">${esc(x.hol)}</span></div>
+      <select onchange="bpSave('${x.d}', {plan:this.value})" style="${sel};font-weight:700;color:${c ? c[2] : 'var(--gray-500)'}">
+        <option value="">— Plan —</option>${Object.entries(BP_PLANS).map(([k, v]) => `<option value="${k}" ${p && p.plan === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+      ${p && p.plan === 'up' ? `<select onchange="bpTownPick('${x.d}', this)" style="${sel}"><option value="">— Kahan jayenge? —</option>${r.towns.map(t => `<option value="${t.id}" ${Number(p.townId) === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__new">➕ Naya town…</option></select>` : ''}
+      ${p && p.plan !== 'leave' && past ? `<select onchange="bpSave('${x.d}', {actual:this.value})" style="${sel}"><option value="">Actual: ${p.plan === 'regular' && x.visits ? `auto (${x.visits} visit)` : '—'}</option><option value="gaya" ${p.actual === 'gaya' ? 'selected' : ''}>✓ Gaya</option><option value="nahi" ${p.actual === 'nahi' ? 'selected' : ''}>✗ Nahi gaya</option></select>` : ''}
+      ${stBadge ? `<span style="align-self:flex-start;font-size:11px;font-weight:800;color:${stBadge[1]};background:${stBadge[2]};border-radius:999px;padding:1px 7px">${stBadge[0]}${st === 'gaya' && x.visits ? ` · ${x.visits} counter` : ''}</span>` : ''}</div>`;
+  };
+  const lead = phone ? [] : Array.from({ length: (days[0].dow + 6) % 7 }, () => '<div></div>');
+  wrap.innerHTML = beatPlanHead() + `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;font-size:13px">
+      ${[['🏙 Jaipur Beat', cnt.regular, '#dbeafe'], ['🚌 Upcountry', cnt.up, '#ede9fe'], ['🌴 Leave', cnt.leave, '#fef3c7'], ['✓ Gaya', cnt.gaya, '#dcfce7'], ['✗ Nahi gaya', cnt.nahi, '#fee2e2'], ['? Bharna baaki', cnt.baaki, '#f3f4f6']]
+        .map(([l, v, bg]) => `<div style="background:${bg};border-radius:10px;padding:7px 12px"><b style="font-size:17px">${v}</b> din · ${l}</div>`).join('')}
+      ${empty ? `<button class="btn btn-sm btn-outline" onclick="bpFillRegular(this)" title="Sunday / chhutti chhod ke jo din khali hain">⚡ ${empty} khali din = Jaipur Beat</button>` : ''}
+    </div>
+    ${Object.keys(upTowns).length ? `<div style="font-size:12.5px;margin-bottom:10px;color:var(--gray-600)">🚌 Is mahine upcountry: ${Object.entries(upTowns).map(([t, n]) => `<b>${esc(t)}</b>${n > 1 ? ` ×${n}` : ''}`).join(' · ')}</div>` : ''}
+    ${phone ? '' : `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:4px;font-size:11.5px;font-weight:800;color:var(--gray-500);text-transform:uppercase">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(d => `<div style="padding:0 4px">${d}</div>`).join('')}</div>`}
+    <div style="display:grid;grid-template-columns:${phone ? '1fr' : 'repeat(7,minmax(0,1fr))'};gap:6px">${lead.join('')}${days.map(cell).join('')}</div>
+    <div style="font-size:12px;color:var(--gray-500);margin-top:10px;line-height:1.6">Pehle plan bharein (Jaipur Beat / Leave / Upcountry + town). Din guzarne ke baad <b>Actual</b> me Gaya / Nahi gaya chunein — Jaipur Beat wale din beat me counter visit bhara ho to apne aap "Gaya" maana jata hai.</div>`;
+}
+async function bpSave(d, patch) {
+  const cur = (beatPlan.days.find(x => x.d === d)) || {};
+  const body = { userId: beatPlan.userId, date: d, plan: cur.plan || '', townId: cur.townId || null, actual: cur.actual || '', note: cur.note || '', ...patch };
+  if (patch.plan !== undefined && patch.plan !== cur.plan) { body.actual = ''; if (patch.plan !== 'up') body.townId = null; }
+  if (body.plan === 'up' && !body.townId) { // pick the town first — keep the choice on screen without saving yet
+    beatPlan.days = beatPlan.days.filter(x => x.d !== d).concat([{ d, plan: 'up', townId: null, town: null, actual: null, note: '' }]);
+    renderBeatPlan(); return;
+  }
+  const r = await api('/api/beat/plan', 'PUT', body);
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); renderBeatPlan(); return; }
+  beatPlan.days = beatPlan.days.filter(x => x.d !== d);
+  if (body.plan) { const t = beatPlan.towns.find(t => t.id === Number(body.townId)); beatPlan.days.push({ d, plan: body.plan, townId: body.townId, town: t ? t.name : null, actual: body.actual || null, note: body.note }); }
+  renderBeatPlan();
+}
+async function bpTownPick(d, el) {
+  if (el.value !== '__new') return bpSave(d, { townId: Number(el.value) || null });
+  const name = await uiPrompt('Naya upcountry town / jagah ka naam', '');
+  if (!name || !name.trim()) { renderBeatPlan(); return; }
+  const r = await api('/api/beat/town', 'POST', { name: name.trim() });
+  if (!r || r.error) { showToast((r && r.error) || 'Town nahi bana', 'error'); renderBeatPlan(); return; }
+  if (!beatPlan.towns.some(t => t.id === r.id)) beatPlan.towns.push({ id: r.id, name: r.name }), beatPlan.towns.sort((a, b) => a.name.localeCompare(b.name));
+  showToast(r.existed ? `${r.name} pehle se list me tha — chun liya` : `✅ ${r.name} list me jud gaya`);
+  bpSave(d, { townId: r.id });
+}
+async function bpFillRegular(btn) {
+  const todo = beatPlanDays().filter(x => !x.p && !x.hol);
+  btn.disabled = true;
+  for (const x of todo) {
+    const r = await api('/api/beat/plan', 'PUT', { userId: beatPlan.userId, date: x.d, plan: 'regular' });
+    if (r && r.success) beatPlan.days.push({ d: x.d, plan: 'regular', townId: null, town: null, actual: null, note: '' });
+  }
+  showToast(`✅ ${todo.length} din Jaipur Beat`); renderBeatPlan();
+}
+async function loadBeatPlanAna() {
+  const wrap = document.getElementById('beatWrap');
+  wrap.innerHTML = beatPlanHead() + '<div class="empty ui-skel" aria-busy="true">Analysis bana rahe hain…</div>';
+  const f = document.getElementById('bpaFrom'), t = document.getElementById('bpaTo');
+  const q = [f && f.value ? 'from=' + f.value : '', t && t.value ? 'to=' + t.value : '', `userId=${beatPlan.canSeeAll ? encodeURIComponent(beatPlanAnaUser) : ''}`].filter(Boolean).join('&');
+  const r = await api('/api/beat/plan/analysis?' + q);
+  if (!r || r.error) { wrap.innerHTML = beatPlanHead() + `<div class="empty">⚠️ ${esc((r && r.error) || 'Load nahi hua')}</div>`; return; }
+  beatPlanAna = r; renderBeatPlanAna();
+}
+function renderBeatPlanAna() {
+  const r = beatPlanAna, wrap = document.getElementById('beatWrap');
+  const people = {}, towns = {};
+  r.towns.forEach(t => { towns[t.name] = { name: t.name, plan: 0, gaya: 0, nahi: 0, baaki: 0, last: '', who: new Set() }; });
+  r.rows.forEach(x => {
+    const P = people[x.u] = people[x.u] || { name: x.uname, regular: 0, rGaya: 0, rNahi: 0, up: 0, uGaya: 0, uNahi: 0, uBaaki: 0, leave: 0 };
+    const st = bpStatus(x, x.d, x.visits, r.today);
+    if (x.plan === 'leave') { P.leave++; return; }
+    if (x.plan === 'regular') { P.regular++; if (st === 'gaya') P.rGaya++; if (st === 'nahi') P.rNahi++; return; }
+    P.up++; if (st === 'gaya') P.uGaya++; else if (st === 'nahi') P.uNahi++; else if (st === 'baaki') P.uBaaki++;
+    const T = towns[x.town || '—'] = towns[x.town || '—'] || { name: x.town || '—', plan: 0, gaya: 0, nahi: 0, baaki: 0, last: '', who: new Set() };
+    T.plan++; if (st) T[st]++; if (st === 'gaya' && x.d > T.last) T.last = x.d; T.who.add(x.uname);
+  });
+  const tl = Object.values(towns).sort((a, b) => (a.last || '0').localeCompare(b.last || '0') || a.name.localeCompare(b.name));
+  const missed = tl.filter(t => !t.gaya);
+  const th = 'padding:8px 10px;font-size:11.5px;font-weight:800;color:var(--gray-600);background:var(--gray-50);text-align:left;white-space:nowrap';
+  const td = 'padding:8px 10px;font-size:13px;border-top:1px solid var(--gray-100)';
+  const since = d => d ? Math.round((new Date(r.today + 'T00:00:00Z') - new Date(d + 'T00:00:00Z')) / 864e5) : null;
+  const inp = 'padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px;font-size:13px';
+  wrap.innerHTML = beatPlanHead() + `
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px">
+      <input type="date" id="bpaFrom" value="${r.from}" style="${inp}"/> se <input type="date" id="bpaTo" value="${r.to}" style="${inp}"/>
+      ${r.canSeeAll ? `<select onchange="beatPlanAnaUser=this.value;loadBeatPlanAna()" style="${inp}"><option value="">Sab salesman</option>${(beatPlan.users || []).map(u => `<option value="${u.id}" ${String(beatPlanAnaUser) === String(u.id) ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>` : ''}
+      <button class="btn btn-sm btn-primary" onclick="loadBeatPlanAna()">Dikhao</button></div>
+    ${missed.length ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:13px;line-height:1.7"><b>🔴 Chhoot rahe town (is range me ek baar bhi nahi gaye):</b> ${missed.map(t => esc(t.name) + (t.plan ? ` <span style="color:var(--gray-500)">(${t.plan} baar plan)</span>` : '')).join(' · ')}</div>` : ''}
+    <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden;margin-bottom:14px">
+      <div style="padding:10px 12px;font-weight:800">👤 Salesman-wise — plan vs actual</div>
+      <div class="mis-table-wrap" style="overflow:auto"><table style="width:100%;border-collapse:separate;border-spacing:0"><thead><tr><th style="${th}">Salesman</th><th style="${th}">🏙 Jaipur Beat din</th><th style="${th}">🚌 Upcountry din</th><th style="${th}">🌴 Leave</th></tr></thead>
+      <tbody>${Object.values(people).sort((a, b) => a.name.localeCompare(b.name)).map(P => `<tr><td style="${td}"><b>${esc(P.name)}</b></td>
+        <td style="${td}">${P.regular} plan · <b style="color:#166534">${P.rGaya} gaya</b>${P.rNahi ? ` · <b style="color:#b91c1c">${P.rNahi} nahi</b>` : ''}</td>
+        <td style="${td}">${P.up} plan · <b style="color:#166534">${P.uGaya} gaya</b>${P.uNahi ? ` · <b style="color:#b91c1c">${P.uNahi} nahi</b>` : ''}${P.uBaaki ? ` · <span style="color:#92400e">${P.uBaaki} bharna baaki</span>` : ''}</td>
+        <td style="${td}">${P.leave}</td></tr>`).join('') || `<tr><td style="${td}" colspan="4">Is range me koi plan nahi bhara</td></tr>`}</tbody></table></div></div>
+    <div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden">
+      <div style="padding:10px 12px;font-weight:800">🚌 Town-wise — kitni baar gaye (sabse purana pehle)</div>
+      <div class="mis-table-wrap" style="overflow:auto"><table style="width:100%;border-collapse:separate;border-spacing:0"><thead><tr><th style="${th}">Town</th><th style="${th}">Plan</th><th style="${th}">Gaye</th><th style="${th}">Nahi gaye</th><th style="${th}">Aakhri baar gaye</th><th style="${th}">Kaun</th></tr></thead>
+      <tbody>${tl.map(t => { const s = since(t.last); return `<tr style="${!t.gaya ? 'background:#fef2f2' : ''}"><td style="${td}"><b>${esc(t.name)}</b></td><td style="${td}">${t.plan}</td><td style="${td};font-weight:800;color:#166534">${t.gaya}</td><td style="${td};color:${t.nahi ? '#b91c1c' : 'var(--gray-400)'}">${t.nahi}${t.baaki ? ` <span style="color:#92400e;font-size:11.5px">(+${t.baaki} bharna baaki)</span>` : ''}</td>
+        <td style="${td}">${t.last ? `${fmtDateDMY(t.last)} <span style="color:${s > 60 ? '#b91c1c' : 'var(--gray-500)'};font-size:11.5px">· ${s} din pehle</span>` : '<b style="color:#b91c1c">Kabhi nahi</b>'}</td><td style="${td};font-size:12px">${[...t.who].map(esc).join(', ') || '—'}</td></tr>`; }).join('') || `<tr><td style="${td}" colspan="6">Abhi koi upcountry town nahi — Calendar me Upcountry chunke "➕ Naya town" se jodein</td></tr>`}</tbody></table></div></div>`;
+}
+
 // 📊 Beat report (client 2026-11-05: last visited date + business view) — per counter: last visit, days since,
 // visits / orders / collection in the last N days, last O2D order, Tally outstanding; quick "dhyan do" lists.
 let beatRep = null, beatRepDays = 30, beatRepView = 'all', beatRepSort = 'since';
 function beatToggleReport() {
+  beatPlanOff();
   const on = document.getElementById('beatReportBtn').classList.toggle('btn-primary');
   document.getElementById('beatReportBtn').textContent = on ? '📋 Beat grid' : '📊 Report';
   if (on) loadBeatReport(); else renderBeat();
