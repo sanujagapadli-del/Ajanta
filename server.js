@@ -18188,7 +18188,10 @@ app.put('/api/lead-fms/:id/action/:action', requireAuth, async (req, res) => {
       if (!leadStr(b.shopName, 255) && !leadStr(b.contactName, 255)) return fail('Shop name or contact name is required');
       await db.query('UPDATE leads SET shop_name=?, contact_name=?, mobile=?, city=?, area=?, market=?, req_category=?, requirement=?, source=? WHERE id=?',
         [leadStr(b.shopName, 255), leadStr(b.contactName, 255), mobile, leadStr(b.city, 255), leadStr(b.area, 255), leadStr(b.market, 120), leadStr(b.reqCategory, 100), leadStr(b.requirement, 1000), leadStr(b.source, 40), l.id]);
-      await logLeadEvent(l.id, 'edited', null, uid);
+      // Visiting card added / replaced later (client 2026-12-12: "lead form mai card dalna bhul jaye to baad mai update").
+      const card = b.cardPhoto ? await uploadPhotoToDrive(b.cardPhoto, `${l.lead_code}-card-${Date.now()}.jpg`) : null;
+      if (card) await db.query('UPDATE leads SET card_photo=? WHERE id=?', [card, l.id]);
+      await logLeadEvent(l.id, 'edited', card ? (l.card_photo ? 'card photo changed' : 'card photo added') : null, uid);
     } else if (action === 'cancel') {
       if (!acc.seeAll) return fail('Only SC-NBD / admin can cancel a lead', 403);
       const reason = leadStr(b.reason, 500);

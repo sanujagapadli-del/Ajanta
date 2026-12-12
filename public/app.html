@@ -26891,6 +26891,7 @@ function renderLeadDetailBody(l) {
     </div>
     ${canEdit ? `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
       <button class="btn btn-outline btn-sm" onclick="openLeadEdit(${l.id})">✏️ Edit</button>
+      ${!l.cardPhoto ? `<button class="btn btn-outline btn-sm" onclick="openLeadEdit(${l.id},true)">📇 Card photo lagao</button>` : ''}
       ${leadMe.seeAll && !l.result ? `<button class="btn btn-outline btn-sm" onclick="leadPromptAction(${l.id},'cancel','Cancel reason (duplicate / galat entry):')">🚫 Cancel lead</button>` : ''}
       ${leadMe.seeAll && l.result ? `<button class="btn btn-outline btn-sm" onclick="leadPromptAction(${l.id},'reopen','Reopen kyun? (dealer ne dobara contact kiya…)')">↺ Reopen</button>` : ''}
       ${l.stage === 'won' && !l.onboardingId ? `<button class="btn btn-green btn-sm" onclick="openDealerOnboardModal(${l.id})">🏪 Dealer Onboarding form</button>` : ''}
@@ -26978,7 +26979,7 @@ async function loadLeadEvents(id) {
   el().innerHTML = r.map(e => `<div style="padding:6px 0;border-bottom:1px solid var(--gray-100)"><b>${LEAD_EVENT_LABEL[e.event] || esc(e.event)}</b>${e.detail ? ' — ' + esc(e.detail) : ''}
     <div style="font-size:11px;color:var(--gray-400)">${esc(fmtDateDMY(e.created_at, true))}${e.user_name ? ' · ' + esc(e.user_name) : ''}</div></div>`).join('') || '<div class="empty">—</div>';
 }
-function openLeadEdit(id) {
+function openLeadEdit(id, focusCard) {
   const l = leadData.find(x => x.id === id);
   const p = `leadE_${id}`;
   const L = t => `<div style="${CHQ_LABEL}">${t}</div>`;
@@ -26994,7 +26995,9 @@ function openLeadEdit(id) {
     </div>
     ${L('Requirement (product)')}${leadReqSelectHtml(`${p}_reqcat`, l.reqCategory)}
     ${L('Note')}<input id="${p}_req" value="${esc(l.requirement)}" style="${CHQ_INPUT}"/>
+    ${L(l.cardPhoto ? 'Visiting Card / Shop Photo (badalni ho to nayi lagayein)' : 'Visiting Card / Shop Photo')}<input type="file" id="${p}_card" accept="image/*" capture="environment" onchange="onChequePhotoSelected(this,'${p}_cardPv')" style="${CHQ_INPUT}"/><div id="${p}_cardPv" style="font-size:12px;margin:-6px 0 8px"></div>
     <button class="btn btn-primary" onclick="submitLeadAction(${id},'edit',this)">Save changes</button></div>`;
+  if (focusCard) { const c = document.getElementById(`${p}_card`); c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.click(); }
 }
 async function leadPromptAction(id, action, question) {
   const reason = await uiPrompt(question);
@@ -27020,7 +27023,7 @@ async function submitLeadAction(id, kind, btnEl, preset) {
     if (!body.remark) { showToast('Remark likhein', 'error'); return; }
   } else if (kind === 'edit') {
     const e = s => document.getElementById(`leadE_${id}_${s}`).value.trim();
-    body = { shopName: e('shop'), contactName: e('contact'), mobile: e('mobile'), city: e('city'), area: e('area'), market: e('market'), source: e('source'), reqCategory: e('reqcat'), requirement: e('req') };
+    body = { shopName: e('shop'), contactName: e('contact'), mobile: e('mobile'), city: e('city'), area: e('area'), market: e('market'), source: e('source'), reqCategory: e('reqcat'), requirement: e('req'), cardPhoto: document.getElementById(`leadE_${id}_card`).dataset.compressed || '' };
   }
   const orig = btnEl ? btnEl.textContent : '';
   if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Saving…'; }
