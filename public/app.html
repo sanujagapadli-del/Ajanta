@@ -22918,7 +22918,7 @@ function waPausedBanner() {
   if (!waMeta) return '';
   if (!waMeta.paused) return waMeta.isAdmin ? `<button class="btn btn-sm btn-outline" style="margin-left:auto" onclick="waSetPaused(true)">⏸ Broadcast band karein</button>` : '';
   return `<div style="flex-basis:100%;margin-top:6px;padding:10px 12px;border-radius:10px;background:var(--color-warning-bg);color:var(--color-warning-text);font-size:12.5px;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-    ⏸ Dealer broadcast aur drip abhi <b>band</b> hain — WhatsApp number naya link hua hai. Order alert / OTP / bill chalte rahenge.
+    ⏸ Dealer broadcast aur drip abhi <b>band</b> hain — WhatsApp number naya link hua hai. Order alert / OTP / bill aur 💰 payment reminder chalte rahenge.
     ${waMeta.isAdmin ? '<button class="btn btn-sm btn-primary" style="margin-left:auto" onclick="waSetPaused(false)">▶ Resume</button>' : ''}</div>`;
 }
 async function waSetPaused(paused) {

@@ -20923,9 +20923,26 @@ async function waRefreshCampaign(id) {
 // WARNING — keep the WhatsApp quota for order alerts / OTPs). Nothing queued is lost;
 // Resume on the Dealer WhatsApp page sends it.
 const waPaused = async () => (await getAppSetting('wa_broadcast_paused')) === '1';
+// Payment reminders ('collect', a few a day to dealers with a due bill) are not broadcasts — they keep going while
+// broadcasts are paused (client 2026-12-12: "payment reminder msg nahi jaa raha" — the 11-04 pause had stopped them too).
+// A reminder still waiting after 3 days is dropped: the bill may be paid by then and the next day's run covers new ones.
+async function waExpireOldReminders() {
+  const [old] = await db.query(`SELECT DISTINCT r.campaign_id AS id FROM wa_campaign_recipients r JOIN wa_campaigns c ON c.id=r.campaign_id
+    WHERE c.source='collect' AND r.status='pending' AND c.created_at < ${(await getAppSetting('wa_collect_backlog_cleared')) ? 'NOW() - INTERVAL 3 DAY' : 'CURDATE()'}`);
+  if (!(await getAppSetting('wa_collect_backlog_cleared'))) await setAppSetting('wa_collect_backlog_cleared', new Date().toISOString());
+  if (!old.length) return 0;
+  const ids = old.map(o => o.id);
+  const [u] = await db.query("UPDATE wa_campaign_recipients SET status='failed', error='Purana reminder — bheja nahi (WhatsApp queue band thi)' WHERE status='pending' AND campaign_id IN (?)", [ids]);
+  await db.query("UPDATE collect_actions SET outcome='WhatsApp nahi gaya (queue band thi)' WHERE campaign_id IN (?) AND outcome='WhatsApp queued'", [ids]).catch(() => {});
+  for (const id of ids) await waRefreshCampaign(id);
+  console.log(`payment reminders: ${u.affectedRows} old pending dropped`);
+  return u.affectedRows;
+}
 async function waDrain() {
   await waTables();
-  if (await waPaused()) return { sent: 0, failed: 0, left: 0, stopped: 'paused' };
+  const paused = await waPaused();
+  await waExpireOldReminders().catch(e => console.error('wa expire reminders:', e.message));
+  const onlyCollect = paused ? " AND c.source='collect'" : '';
   const [claim] = await db.query('UPDATE wa_lock SET until_at=DATE_ADD(NOW(), INTERVAL 58 SECOND) WHERE id=1 AND (until_at IS NULL OR until_at < NOW())');
   if (!claim.affectedRows) return { busy: true };
   const start = Date.now(), docCache = {};
@@ -20936,7 +20953,7 @@ async function waDrain() {
     let dripLeft = await waDripAllowance();
     while (Date.now() - start < WA_BUDGET_MS) {
       const [[r]] = await db.query(`SELECT r.id, r.campaign_id, r.name, r.phone, COALESCE(r.message, c.message) AS message, c.doc_ids, c.image_url, c.source FROM wa_campaign_recipients r
-        JOIN wa_campaigns c ON c.id=r.campaign_id WHERE r.status='pending' AND c.status IN ('queued','sending')${dripLeft > 0 ? '' : " AND c.source<>'drip'"} ORDER BY r.campaign_id, r.id LIMIT 1`);
+        JOIN wa_campaigns c ON c.id=r.campaign_id WHERE r.status='pending' AND c.status IN ('queued','sending')${dripLeft > 0 ? '' : " AND c.source<>'drip'"}${onlyCollect} ORDER BY r.campaign_id, r.id LIMIT 1`);
       if (!r) break;
       if (r.source === 'drip') dripLeft--;
       await db.query("UPDATE wa_campaigns SET status='sending', started_at=COALESCE(started_at, NOW()) WHERE id=? AND status='queued'", [r.campaign_id]);
@@ -20963,8 +20980,8 @@ async function waDrain() {
     await db.query('UPDATE wa_lock SET until_at=NULL WHERE id=1');
   }
   // Drip rows held back for a later hour don't count as "left" — the chain would spin.
-  const [[left]] = await db.query("SELECT COUNT(*) AS n FROM wa_campaign_recipients r JOIN wa_campaigns c ON c.id=r.campaign_id WHERE r.status='pending' AND c.status IN ('queued','sending')" + ((await waDripAllowance()) > 0 ? '' : " AND c.source<>'drip'"));
-  return { sent, failed, left: Number(left.n) || 0, stopped };
+  const [[left]] = await db.query("SELECT COUNT(*) AS n FROM wa_campaign_recipients r JOIN wa_campaigns c ON c.id=r.campaign_id WHERE r.status='pending' AND c.status IN ('queued','sending')" + ((await waDripAllowance()) > 0 ? '' : " AND c.source<>'drip'") + onlyCollect);
+  return { sent, failed, left: Number(left.n) || 0, stopped: stopped || (paused && !sent ? 'paused' : '') };
 }
 // Drip goes out a few per hour inside working hours (Ajay sir, 2026-10-24) —
 // spreads the load and keeps a new number away from WhatsApp's spam checks.
