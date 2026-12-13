@@ -29004,15 +29004,21 @@ function rentCharges(u, mo) {
 function rentStatus(u) {
   const today = rentData.today, ym = rentYm(today);
   const pays = rentData.payments.filter(p => p.unitId === u.id);
-  const paidBy = {}; pays.forEach(p => { paidBy[p.month] = (paidBy[p.month] || 0) + p.amount; });
+  const raw = {}; pays.forEach(p => { raw[p.month] = (raw[p.month] || 0) + p.amount; });
   const months = rentMonths(u, ym), dueOf = {};
+  months.forEach(mo => { dueOf[mo] = rentCharges(u, mo).total; });
+  // A payment bigger than its month's bill carries forward to the next months (client 2026-12-13: ₹47,600 = 7 months
+  // booked to Aug 2026 left Sep–Dec baaki). Money for a month before the first one starts the carry; what is left
+  // after the last month (plus payments marked for future months) is advance.
+  const paidBy = {}; let carry = Object.keys(raw).filter(mo => !months.length || mo < months[0]).reduce((a, mo) => a + raw[mo], 0);
+  months.forEach(mo => { const avail = carry + (raw[mo] || 0), use = Math.min(avail, dueOf[mo]); if (use > 0) paidBy[mo] = use; carry = avail - use; });
+  const advance = Math.round(carry + Object.keys(raw).filter(mo => months.length && mo > months[months.length - 1]).reduce((a, mo) => a + raw[mo], 0));
   // A month counts in "Kul baaki" only after its due date (client video 2026-12-08: "jo 20 tareekh hogi uske baad hi ye
   // paisa badhna chahiye" — on 8 Dec a 20-tareekh tenant showed 3 months incl. December). months stays whole for the pay form.
   const dueMonths = months.filter(mo => mo < ym || +today.slice(8) > u.dueDay);
   let due = 0, late = 0;
-  months.forEach(mo => { dueOf[mo] = rentCharges(u, mo).total; });
   dueMonths.forEach(mo => { const left = dueOf[mo] - (paidBy[mo] || 0); if (left > 0.5) { due += left; late++; } });
-  return { pays, paidBy, months, dueMonths, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
+  return { pays, paidBy, advance, months, dueMonths, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
 }
 async function loadRental() {
   const wrap = document.getElementById('rentWrap');
@@ -29139,6 +29145,7 @@ function openRentHistory(id) {
       if (c.opening) return `<tr style="background:var(--color-warning-bg)"><td colspan="6"><b>Purana baaki</b> (${esc(DRIP_MONTHS[+m.slice(5) - 1])} ${m.slice(0, 4)} tak)${u.openingNote ? ` — ${esc(u.openingNote)}` : ''}</td><td style="text-align:right;font-weight:700">${inr(c.total)}</td><td style="text-align:right;color:var(--color-success-text)">${got ? inr(got) : '—'}</td><td style="text-align:right;font-weight:700;color:${left ? 'var(--color-danger)' : 'var(--color-success-text)'}">${left ? inr(left) : '✓'}</td></tr>`;
       return `<tr><td>${esc(DRIP_MONTHS[+m.slice(5) - 1])} ${m.slice(0, 4)}${c.needsBill ? ' <span title="Is mahine ka bijli/paani bill nahi daala" style="color:var(--color-warning-text)">⚡</span>' : ''}</td><td style="text-align:right">${inr(c.rent)}</td><td style="text-align:right">${z(c.maint)}</td><td style="text-align:right">${z(c.water)}</td><td style="text-align:right">${z(c.elec)}</td><td style="text-align:right">${z(c.common)}</td><td style="text-align:right;font-weight:700">${inr(c.total)}</td><td style="text-align:right;color:var(--color-success-text)">${got ? inr(got) : '—'}</td><td style="text-align:right;font-weight:700;color:${left ? 'var(--color-danger)' : 'var(--color-success-text)'}">${left ? inr(left) : '✓'}</td></tr>`; }).join('')}
     </tbody></table></div>
+    ${s.advance > 0 ? `<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:var(--color-success-bg);color:var(--color-success-text);font-size:12.5px;font-weight:700">💚 Advance ${inr(s.advance)} — aage ke mahino me apne aap jud jayega</div>` : ''}
     ${s.pays.length ? `<div style="font-weight:700;font-size:12.5px;margin:12px 0 4px">Payments</div><div class="table-wrap"><table style="font-size:12px"><thead><tr><th>Kab</th><th>Mahina</th><th style="text-align:right">Amount</th><th>Mode / note</th><th></th></tr></thead><tbody>
     ${s.pays.map(p => `<tr><td>${esc(fmtDateDMY(p.paidOn))}</td><td>${esc(p.month)}</td><td style="text-align:right;font-weight:700">${inr(p.amount)}</td><td>${p.account ? `<b>${esc(p.account)}</b> · ` : ''}${esc(p.mode)}${p.note ? ' · ' + esc(p.note) : ''}${(p.photos || []).map((x, i) => ` <a href="${esc(x)}" target="_blank" rel="noopener" title="Payment screenshot">📷${p.photos.length > 1 ? i + 1 : ''}</a>`).join('')}</td><td><button class="btn btn-sm btn-outline" onclick="deleteRentPay(${p.id},${u.id})">🗑</button></td></tr>`).join('')}</tbody></table></div>` : ''}`, 760);
 }
