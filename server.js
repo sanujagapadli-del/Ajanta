@@ -19559,6 +19559,23 @@ app.post('/api/rental/bill', requireAuth, requireRental, async (req, res) => {
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
 });
+// Admin edits a saved payment (client 2026-12-13: Payment History tab, "admin ke pass edit right ho").
+app.put('/api/rental/payment/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await rentTables();
+    const b = req.body || {}, id = Number(req.params.id);
+    const unitId = Number(b.unitId), amount = Math.round(Number(b.amount) * 100) / 100;
+    const month = /^\d{4}-\d{2}$/.test(b.month || '') ? b.month : null, paidOn = /^\d{4}-\d{2}-\d{2}$/.test(b.paidOn || '') ? b.paidOn : null;
+    if (!id || !unitId || !month || !paidOn) return res.status(400).json({ error: 'Kiraayedaar, mahina aur tareekh chahiye' });
+    if (!(amount > 0)) return res.status(400).json({ error: 'Amount daalein' });
+    const [[u]] = await db.query('SELECT id FROM rental_units WHERE id=?', [unitId]);
+    if (!u) return res.status(400).json({ error: 'Kiraayedaar nahi mila' });
+    const [r] = await db.query('UPDATE rental_payments SET unit_id=?, for_month=?, amount=?, paid_on=?, mode=?, note=?, account=? WHERE id=?',
+      [unitId, month, amount, paidOn, String(b.mode || '').trim().slice(0, 20) || null, String(b.note || '').trim().slice(0, 500) || null, String(b.account || '').trim().slice(0, 120) || null, id]);
+    if (!r.affectedRows) return res.status(404).json({ error: 'Payment nahi mila' });
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
 app.delete('/api/rental/payment/:id', requireAuth, requireAdmin, async (req, res) => {
   try { await rentTables(); await db.query('DELETE FROM rental_payments WHERE id=?', [Number(req.params.id)]); res.json({ success: true }); }
   catch (err) { sendServerError(res, err); }
