@@ -2619,6 +2619,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
       <div style="font-size:19px;font-weight:900;color:var(--gray-900);margin-right:auto">🏠 Rental <span style="font-size:12px;font-weight:600;color:var(--gray-500)">— jo kiraya hume milta hai</span></div>
       <button class="btn btn-outline" onclick="openRentUnit(0)">＋ Kiraayedaar</button>
       <button class="btn btn-outline" onclick="openRentBill()">⚡ Bijli / Paani bill</button>
+      <button class="btn btn-outline" onclick="openRentExp(0)" title="Kiraayedaar ne room/dukaan par jo kharcha kiya — kiraye me se katega">🧾 Kharcha</button>
       <button class="btn btn-green" onclick="openRentPay(0)">💰 Kiraya aaya</button>
     </div>
     <div class="tab-group" id="rentTabs" style="margin-bottom:12px"><div class="tab active" data-rt="list" onclick="rentTabGo('list')">🏠 Kiraayedaar</div><div class="tab" data-rt="pays" onclick="rentTabGo('pays')">💰 Payment History</div><div class="tab" data-rt="ana" onclick="rentTabGo('ana')">📊 Analysis</div></div>
@@ -29018,7 +29019,7 @@ function rentStatus(u) {
   const dueMonths = months.filter(mo => mo < ym || +today.slice(8) > u.dueDay);
   let due = 0, late = 0;
   dueMonths.forEach(mo => { const left = dueOf[mo] - (paidBy[mo] || 0); if (left > 0.5) { due += left; late++; } });
-  return { pays, paidBy, advance, months, dueMonths, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
+  return { pays, raw, paidBy, advance, months, dueMonths, dueOf, due, late, thisMonth: paidBy[ym] || 0, thisDue: rentCharges(u, ym) };
 }
 async function loadRental() {
   const wrap = document.getElementById('rentWrap');
@@ -29034,8 +29035,8 @@ async function loadRental() {
   const card = (l, v, c) => `<div style="flex:1;min-width:140px;background:var(--surface);border:1.5px solid var(--gray-200);border-radius:14px;padding:10px 14px"><div style="font-size:11px;font-weight:700;color:var(--gray-400);text-transform:uppercase">${l}</div><div style="font-size:21px;font-weight:800;color:${c || 'var(--gray-900)'}">${v}</div></div>`;
   const parts = c => [c.maint ? `maint ${inr(c.maint)}` : '', c.water ? `paani ${inr(c.water)}` : '', c.elec ? `bijli ${inr(c.elec)}` : '', c.common ? `motor/lift ${inr(c.common)}` : ''].filter(Boolean).join(' + ');
   const nAcc = r.accounts.length, perAcc = {};
-  r.payments.filter(p => p.month === ym).forEach(p => { const k = p.account || '—'; perAcc[k] = (perAcc[k] || 0) + p.amount; });
-  wrap.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${card('Is mahine ka kul (kiraya + bill)', inr(monthRent))}${card('Is mahine aaya', inr(gotThis), 'var(--color-success-text)')}${card('Kul baaki', inr(dueAll), dueAll ? 'var(--color-danger)' : '')}${card('Kiraayedaar', act.length)}</div>` +
+  r.payments.filter(p => p.month === ym && p.kind !== 'exp').forEach(p => { const k = p.account || '—'; perAcc[k] = (perAcc[k] || 0) + p.amount; });
+  wrap.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${card('Is mahine ka kul (kiraya + bill)', inr(monthRent))}${card('Is mahine aaya', inr(gotThis), 'var(--color-success-text)')}${card('Kul baaki', inr(dueAll), dueAll ? 'var(--color-danger)' : '')}${(adv => adv > 0 ? card('💚 Advance aaya', inr(adv), 'var(--color-success-text)') : '')(st.reduce((a, x) => a + x.s.advance, 0))}${card('Kiraayedaar', act.length)}</div>` +
     `<div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:12px;padding:8px 12px;margin-bottom:12px;font-size:12.5px;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><b>🏦 Har account me (is mahine):</b>${r.accounts.map(a => `<span>${esc(a)}: chahiye <b>${inr(Math.round(monthRent / nAcc))}</b> · aaya <b style="color:var(--color-success-text)">${inr(perAcc[a] || 0)}</b></span>`).join('')}${perAcc['—'] ? `<span style="color:var(--gray-500)">account nahi likha: ${inr(perAcc['—'])}</span>` : ''}<button class="btn btn-sm btn-outline" style="margin-left:auto" onclick="openRentAccounts()">✏️ Account naam</button></div>` +
     (noBill.length ? `<div style="background:var(--color-warning-bg);color:var(--color-warning-text);border-radius:10px;padding:8px 12px;font-size:12.5px;margin-bottom:10px">⚡ Is mahine ka bijli/paani bill abhi nahi daala: <b>${noBill.map(esc).join(', ')}</b> — "⚡ Bijli / Paani bill" se daalein</div>` : '') +
     (r.units.length ? `<div class="table-wrap" style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px"><table style="font-size:12.5px"><thead><tr><th>Property</th><th>Kiraayedaar</th><th style="text-align:right">Is mahine</th><th>Due date</th><th>Status</th><th style="text-align:right">Kul baaki</th><th></th></tr></thead><tbody>
@@ -29045,7 +29046,7 @@ async function loadRental() {
         <td style="text-align:right;font-weight:700">${inr(c.total)}<div style="font-size:11px;color:var(--gray-500);font-weight:400">kiraya ${inr(c.rent)}${parts(c) ? ' + ' + parts(c) : ''}${c.needsBill ? `<div><a href="#" onclick="openRentBill('${jsArg(u.property)}','${ym}');return false" title="Kiraya ka paisa baaki nahi hai — sirf is mahine ka bijli/paani bill ERP me daalna hai" style="font-size:11px;color:var(--color-warning-text);font-weight:700">⚡ Bijli/paani bill daalein</a></div>` : ''}</div></td>
         <td>Har ${u.dueDay} tareekh</td>
         <td>${!u.active ? 'Band' : full ? '<span class="status-badge" style="background:var(--color-success-bg);color:var(--color-success-text)">✓ Aa gaya</span>' : s.thisMonth ? `<span class="status-badge" style="background:var(--color-warning-bg);color:var(--color-warning-text)">${inr(s.thisMonth)} aaya</span>` : `<span class="status-badge" style="background:${overdue ? 'var(--color-danger-bg);color:var(--color-danger-text)' : 'var(--gray-100);color:var(--gray-600)'}">${overdue ? 'Late' : 'Baaki'}</span>`}</td>
-        <td style="text-align:right;font-weight:800;color:${s.due ? 'var(--color-danger)' : 'var(--color-success-text)'}">${s.due ? inr(s.due) : '✓'}${s.late > 1 ? `<div style="font-size:11px;font-weight:600">${s.late} mahine</div>` : ''}</td>
+        <td style="text-align:right;font-weight:800;color:${s.due ? 'var(--color-danger)' : 'var(--color-success-text)'}">${s.due ? inr(s.due) : '✓'}${s.late > 1 ? `<div style="font-size:11px;font-weight:600">${s.late} mahine</div>` : ''}${s.advance > 0 ? `<div><span class="status-badge" style="background:var(--color-success-bg);color:var(--color-success-text);font-size:11px">💚 Advance ${inr(s.advance)}</span></div>` : ''}</td>
         <td style="white-space:nowrap"><button class="btn btn-sm btn-green" onclick="openRentPay(${u.id})">💰</button> <button class="btn btn-sm btn-outline" onclick="openRentHistory(${u.id})">📒</button> <button class="btn btn-sm btn-outline" onclick="openRentUnit(${u.id})">✏️</button></td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Abhi koi kiraayedaar nahi — "＋ Kiraayedaar" se jodein</div>');
 }
@@ -29058,6 +29059,10 @@ function openRentUnit(id) {
       <div>${L('Kiraayedaar *')}<input id="ruTenant" value="${esc(u ? u.tenant : '')}" style="${VRL_IN}"/></div>
       <div>${L('Mobile')}<input id="ruPhone" value="${esc(u ? u.phone : '')}" inputmode="tel" style="${VRL_IN}"/></div>
       <div>${L('Kiraya / mahina ₹ *')}<input id="ruRent" type="number" min="1" value="${u ? u.rent : ''}" style="${VRL_IN}"/></div>
+      <div style="grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--color-warning-bg);border-radius:10px;padding:8px 10px">
+        <div>${L('📌 Opening balance ₹ (pehle ka baaki)')}<input id="ruOpen" type="number" min="0" step="any" value="${u && u.openingDue ? u.openingDue : ''}" placeholder="0" style="${VRL_IN}"/></div>
+        <div>${L('Opening ka note')}<input id="ruOpenNote" value="${esc(u ? u.openingNote : '')}" placeholder="e.g. bijli Apr–Jul baaki" style="${VRL_IN}"/></div>
+        <div style="grid-column:1/-1;font-size:11px;color:var(--gray-600)">"Kab se" wale mahine se pehle ka jo paisa baaki tha. Iske liye aaya paisa bhi "💰 Kiraya aaya" se hi daalein.</div></div>
       <div>${L('Har mahine kis tareekh tak')}<input id="ruDue" type="number" min="1" max="28" value="${u ? u.dueDay : 5}" style="${VRL_IN}"/></div>
       <div>${L('Deposit ₹')}<input id="ruDep" type="number" min="0" value="${u && u.deposit != null ? u.deposit : ''}" style="${VRL_IN}"/></div>
       <div>${L('Kab se (mahina) *')}<input id="ruStart" type="month" value="${u ? u.startMonth : rentYm(rentData.today)}" style="${VRL_IN}"/></div>
@@ -29072,8 +29077,7 @@ function openRentUnit(id) {
       <div id="ruKwBox">${L('Kitne kW diye · meter naam')}<div style="display:flex;gap:6px"><input id="ruKw" type="number" min="0" step="any" value="${u && u.elecKw ? u.elecKw : ''}" placeholder="kW" style="${VRL_IN}"/><input id="ruMeter" value="${esc(u ? u.meter : '')}" placeholder="e.g. GF" title="Do kiraayedaar ek meter par hon to dono me same naam — units kW ke hisaab se bantenge" style="${VRL_IN}"/></div></div>
       <div>${L('Kiraya har saal kitna % badhega')}<input id="ruHike" type="number" min="0" step="any" value="${u && u.hikePct ? u.hikePct : ''}" placeholder="e.g. 5" style="${VRL_IN}"/></div>
       <div>${L('Agli baar kab badhega')}<input id="ruHikeMonth" type="month" value="${u ? u.hikeMonth : ''}" style="${VRL_IN}"/></div>
-      <div>${L('Purana baaki ₹ (shuru se pehle ka)')}<input id="ruOpen" type="number" min="0" step="any" value="${u && u.openingDue ? u.openingDue : ''}" style="${VRL_IN}"/></div>
-      <div>${L('Purane baaki ka note')}<input id="ruOpenNote" value="${esc(u ? u.openingNote : '')}" placeholder="e.g. bijli Apr–Jul" style="${VRL_IN}"/></div></div>
+</div>
     ${L('Note')}<input id="ruNotes" value="${esc(u ? u.notes : '')}" placeholder="e.g. har saal 10% badhega" style="${VRL_IN};margin-bottom:8px"/>
     ${u ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"><input type="checkbox" id="ruActive" ${u.active ? 'checked' : ''}/> Chalu hai</label>` : ''}
     <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveRentUnit(${id || 0},this)">✓ Save</button>
@@ -29146,7 +29150,7 @@ function openRentHistory(id) {
     <div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Mahina</th><th style="text-align:right">Bill</th><th style="text-align:right">Aaya</th><th style="text-align:right">Baaki</th></tr></thead><tbody>
     ${s.months.slice().reverse().map(m => { const c = rentCharges(u, m), got = s.paidBy[m] || 0, left = Math.max(0, c.total - got);
       const name = c.opening ? `<b>Purana baaki</b>${u.openingNote ? `<div style="font-size:11px;color:var(--gray-500)">${esc(u.openingNote)}</div>` : ''}` : `${esc(DRIP_MONTHS[+m.slice(5) - 1])} ${m.slice(0, 4)}${c.needsBill ? `<div style="font-size:11px;color:var(--color-warning-text)">⚡ bijli/paani bill nahi daala</div>` : ''}`;
-      return `<tr><td>${name}</td><td style="text-align:right;font-weight:700">${inr(c.total)}${c.opening ? '' : `<div style="font-size:10.5px;color:var(--gray-500);font-weight:400">${parts(c)}</div>`}</td><td style="text-align:right;color:var(--color-success-text)">${got ? inr(got) : '—'}</td><td style="text-align:right;font-weight:700;color:${left ? 'var(--color-danger)' : 'var(--color-success-text)'}">${left ? inr(left) : '✓'}</td></tr>`; }).join('')}
+      return `<tr><td>${name}</td><td style="text-align:right;font-weight:700">${inr(c.total)}${c.opening ? '' : `<div style="font-size:10.5px;color:var(--gray-500);font-weight:400">${parts(c)}</div>`}</td><td style="text-align:right;color:var(--color-success-text)">${got ? inr(got) : '—'}${(raw => raw > c.total + 0.5 ? `<div style="font-size:10.5px;font-weight:700">₹${Math.round(raw).toLocaleString('en-IN')} aaya · 💚 ${inr(Math.round(raw - c.total))} advance</div>` : got > raw + 0.5 ? `<div style="font-size:10.5px">💚 advance se</div>` : '')(s.raw[m] || 0)}</td><td style="text-align:right;font-weight:700;color:${left ? 'var(--color-danger)' : 'var(--color-success-text)'}">${left ? inr(left) : '✓'}</td></tr>`; }).join('')}
     </tbody></table></div>
     ${s.pays.length ? `<button class="btn btn-outline" style="width:100%;justify-content:center;margin-top:10px" onclick="closeModal('rentHistModal');rentTabGo('pays',${u.id})">💰 Is kiraayedaar ke saare payments (${s.pays.length})</button>` : ''}`, 560);
 }
@@ -30011,7 +30015,7 @@ function renderSmpAnalysis(wrap) {
 
 // ── 🏠 RENTAL ──
 // Rental tabs (client 2026-12-13): Kiraayedaar list · Payment History (all payments, admin can edit/delete) · Analysis.
-let rentTab = 'list', rentPayUnit = '', rentPayQ = '';
+let rentTab = 'list', rentPayUnit = '', rentPayQ = '', rentPayKind = '';
 function rentTabGo(t, unitId) {
   rentTab = t; if (unitId != null) rentPayUnit = String(unitId);
   document.querySelectorAll('#rentTabs .tab').forEach(x => x.classList.toggle('active', x.dataset.rt === t));
@@ -30021,17 +30025,51 @@ function renderRentPays() {
   const r = rentData, wrap = document.getElementById('rentWrap'); if (!r || !wrap) return;
   const isAdm = ME && ME.role === 'admin', unitOf = {}; r.units.forEach(u => { unitOf[u.id] = u; });
   const q = rentPayQ.toLowerCase();
-  const list = r.payments.filter(p => (!rentPayUnit || String(p.unitId) === rentPayUnit)
+  const list = r.payments.filter(p => (!rentPayUnit || String(p.unitId) === rentPayUnit) && (!rentPayKind || (p.kind === 'exp') === (rentPayKind === 'exp'))
     && (!q || [unitOf[p.unitId] && unitOf[p.unitId].tenant, unitOf[p.unitId] && unitOf[p.unitId].property, p.account, p.mode, p.note, p.month].join(' ').toLowerCase().includes(q)));
   const total = list.reduce((a, p) => a + p.amount, 0);
   const monLabel = m => /^\d{4}-\d{2}$/.test(m || '') ? `${DRIP_MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}` : esc(m || '');
   wrap.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <select onchange="rentPayUnit=this.value;renderRentPays()" style="${VRL_IN};width:auto;margin:0"><option value="">Saare kiraayedaar</option>${r.units.map(u => `<option value="${u.id}" ${String(u.id) === rentPayUnit ? 'selected' : ''}>${esc(u.property)} — ${esc(u.tenant)}</option>`).join('')}</select>
+      <select onchange="rentPayKind=this.value;renderRentPays()" style="${VRL_IN};width:auto;margin:0">${[['', 'Kiraya + kharcha'], ['pay', '💰 Sirf kiraya'], ['exp', '🧾 Sirf kharcha']].map(([v, l]) => `<option value="${v}" ${v === rentPayKind ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <input id="rentPayQ" value="${esc(rentPayQ)}" placeholder="🔍 Dhoondhein…" oninput="rentPayQ=this.value;clearTimeout(window._rpqT);window._rpqT=setTimeout(()=>{renderRentPays();const i=document.getElementById('rentPayQ');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},300)" style="${VRL_IN};width:200px;margin:0"/>
       <div style="margin-left:auto;font-size:13px">${list.length} payment · kul <b style="color:var(--color-success-text)">${inr(total)}</b></div></div>` +
     (list.length ? `<div class="table-wrap" style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px"><table style="font-size:12.5px"><thead><tr><th>Kab aaya</th><th>Kiraayedaar</th><th>Kis mahine ka</th><th style="text-align:right">Amount</th><th>Account</th><th>Mode</th><th>Note</th>${isAdm ? '<th></th>' : ''}</tr></thead><tbody>
-    ${list.map(p => { const u = unitOf[p.unitId]; return `<tr><td>${esc(fmtDateDMY(p.paidOn))}</td><td><b>${esc(u ? u.tenant : '?')}</b><div style="font-size:11px;color:var(--gray-500)">${esc(u ? u.property : '')}</div></td><td>${monLabel(p.month)}</td><td style="text-align:right;font-weight:700">${inr(p.amount)}</td><td>${esc(p.account || '—')}</td><td>${esc(p.mode || '—')}${(p.photos || []).map((x, i) => ` <a href="${esc(x)}" target="_blank" rel="noopener" title="Payment screenshot">📷${p.photos.length > 1 ? i + 1 : ''}</a>`).join('')}</td><td style="color:var(--gray-600)">${esc(p.note || '')}</td>${isAdm ? `<td style="white-space:nowrap"><button class="btn btn-sm btn-outline" title="Edit" onclick="openRentPayEdit(${p.id})">✏️</button> <button class="btn btn-sm btn-outline" title="Delete" onclick="deleteRentPay(${p.id})">🗑</button></td>` : ''}</tr>`; }).join('')}
+    ${list.map(p => { const u = unitOf[p.unitId]; return `<tr><td>${esc(fmtDateDMY(p.paidOn))}</td><td><b>${esc(u ? u.tenant : '?')}</b><div style="font-size:11px;color:var(--gray-500)">${esc(u ? u.property : '')}</div></td><td>${monLabel(p.month)}</td><td style="text-align:right;font-weight:700">${inr(p.amount)}</td><td>${esc(p.account || '—')}</td><td>${p.kind === 'exp' ? '<span class="status-badge" style="background:var(--color-warning-bg);color:var(--color-warning-text)">🧾 Kharcha</span>' : esc(p.mode || '—')}${(p.photos || []).map((x, i) => ` <a href="${esc(x)}" target="_blank" rel="noopener" title="Payment screenshot">📷${p.photos.length > 1 ? i + 1 : ''}</a>`).join('')}</td><td style="color:var(--gray-600)">${esc(p.note || '')}</td>${isAdm ? `<td style="white-space:nowrap"><button class="btn btn-sm btn-outline" title="Edit" onclick="openRentPayEdit(${p.id})">✏️</button> <button class="btn btn-sm btn-outline" title="Delete" onclick="deleteRentPay(${p.id})">🗑</button></td>` : ''}</tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Koi payment nahi mila</div>');
+}
+// 🧾 Money the tenant spent on the room for us (repair, paint…) — settles rent like a payment (client 2026-12-13).
+function openRentExp(id) {
+  const act = rentData.units.filter(u => u.active);
+  if (!act.length) { showToast('Pehle kiraayedaar jodein', 'error'); return; }
+  const u = id ? rentData.units.find(x => x.id === id) : act[0], s = rentStatus(u);
+  const firstDue = s.months.find(m => (s.paidBy[m] || 0) < s.dueOf[m] - 0.5) || rentYm(rentData.today);
+  const L = t => `<label style="font-size:12px;font-weight:600">${t}</label>`;
+  vrlModal('rentExpModal', `${scotModalHead('rentExpModal', '🧾 Kiraayedaar ka kharcha')}
+    <div style="font-size:12px;color:var(--gray-600);margin-bottom:8px">Kiraayedaar ne room/dukaan par jo paisa lagaya (repair, paint, motor…) — utna kiraye me se kat jayega.</div>
+    ${L('Kiraayedaar')}<select id="reUnit" onchange="openRentExp(Number(this.value))" style="${VRL_IN};margin-bottom:8px">${act.map(x => `<option value="${x.id}" ${x.id === u.id ? 'selected' : ''}>${esc(x.property)} — ${esc(x.tenant)}</option>`).join('')}</select>
+    ${L('Kya kaam / kharcha *')}<input id="reNote" placeholder="e.g. nal theek karwaya, paint" style="${VRL_IN};margin-bottom:8px"/>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+      <div>${L('Amount ₹ *')}<input id="reAmt" type="number" min="1" step="any" style="${VRL_IN}"/></div>
+      <div>${L('Kab kiya')}<input id="reDate" type="date" value="${rentData.today}" max="${rentData.today}" style="${VRL_IN}"/></div>
+      <div style="grid-column:1/-1">${L('Kis mahine ke kiraye me katega')}<input id="reMonth" type="month" value="${firstDue}" style="${VRL_IN}"/></div></div>
+    ${L('📷 Bill / photo (3 tak)')}<input id="reShots" type="file" accept="image/*" multiple style="${VRL_IN};margin-bottom:10px"/>
+    <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveRentExp(this)">✓ Save</button>`, 440);
+}
+async function saveRentExp(btn) {
+  const v = id => document.getElementById(id).value;
+  if (!v('reNote').trim()) { showToast('Kya kharcha kiya — likhein', 'error'); return; }
+  const files = [...(document.getElementById('reShots').files || [])].slice(0, 3);
+  const restore = btnLoading(btn, files.length ? 'Photo upload…' : 'Saving…');
+  let photos = [];
+  try { photos = await Promise.all(files.map(f => compressImageToDataURL(f, 1400, 0.7, true))); }
+  catch (e) { restore(); showToast('Photo nahi padh paye — dobara chunein', 'error'); return; }
+  const r = await api('/api/rental/payment', 'POST', { kind: 'exp', photos, unitId: v('reUnit'), month: v('reMonth'), amount: v('reAmt'), paidOn: v('reDate'), note: v('reNote').trim() });
+  restore();
+  if (r.error) { showToast(r.error, 'error'); return; }
+  closeModal('rentExpModal');
+  showToast('✅ Kharcha save ho gaya — kiraye me se kat gaya');
+  loadRental();
 }
 function openRentPayEdit(pid) {
   const p = rentData.payments.find(x => x.id === pid); if (!p) return;
