@@ -23240,6 +23240,15 @@ const MECA_BENCH_COLS = [['visits', 'Counter visit'], ['conv', 'Conversion %'], 
 // %, averages are as typed.
 const MECA_COUNT_KEYS = ['visits', 'nbd', 'collCount', 'coll', 'calls', 'appts', 'callValue'];
 const MECA_PERIOD_DAYS = { day: 1, week: 6, month: 26 };
+// Visit CRR conversion target comes from the benchmark (client call 2026-12-14): orders needed = Sales Target ₹ ÷ Avg
+// order ₹, ÷ Counter visit = the % of visits that must order (same period on both, so it cancels). Old typed value if not all three.
+const mecaConvTarget = b => b && +b.t_value && +b.avg && +b.visits ? (b.t_value / b.avg) * 100 / b.visits : (b && +b.conv) || null;
+function mecaBenchConv(uid) {
+  const g = k => Number((document.querySelector(`#mecaBenchModal input[data-u="${uid}"][data-k="${k}"]`) || {}).value) || 0;
+  const t = g('t_value') && g('avg') && g('visits') ? (g('t_value') / g('avg')) * 100 / g('visits') : null;
+  const el = document.querySelector(`#mecaBenchModal [data-conv="${uid}"]`);
+  if (el) el.innerHTML = t == null ? '<span style="color:var(--gray-300)">—</span>' : `<b>${Math.round(t * 10) / 10}%</b>`;
+}
 function mecaOpenBench() {
   const people = [...new Map(mecaData.rows.filter(r => typeof r.userId === 'number').map(r => [r.userId, r.name])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
   const B = mecaData.benchmarks || {};
@@ -23261,9 +23270,12 @@ function mecaOpenBench() {
       </thead><tbody>
       ${people.map(([id, name]) => `<tr><td style="${td};${stL}font-weight:700;white-space:nowrap">${esc(name)}</td>
         <td style="${td}"><select data-u="${id}" data-k="period" style="padding:6px;border:1px solid var(--gray-200);border-radius:6px">${[['day', 'Din'], ['week', 'Hafta'], ['month', 'Mahina']].map(([v, l]) => `<option value="${v}" ${((B[id] || {}).period || 'day') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
-        <td style="${td};text-align:center"><input type="number" min="0" step="any" data-u="${id}" data-k="t_value" value="${(B[id] || {}).t_value || ''}" title="Sales Target ₹ (Order Value)" style="width:96px;padding:6px;border:1.5px solid #9ec5fe;border-radius:6px;text-align:center;background:#f3f8ff"/></td>
-        ${G.map(([, , ks]) => ks.map((k, i) => `<td style="${td};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}"><input type="number" min="0" step="any" data-u="${id}" data-k="${k}" value="${(B[id] || {})[k] || ''}" style="width:84px;padding:6px;border:1px solid var(--gray-200);border-radius:6px;text-align:center"/></td>`).join('')).join('')}
+        <td style="${td};text-align:center"><input type="number" min="0" step="any" data-u="${id}" data-k="t_value" value="${(B[id] || {}).t_value || ''}" oninput="mecaBenchConv(${id})" title="Sales Target ₹ (Order Value)" style="width:96px;padding:6px;border:1.5px solid #9ec5fe;border-radius:6px;text-align:center;background:#f3f8ff"/></td>
+        ${G.map(([, , ks]) => ks.map((k, i) => `<td style="${td};text-align:center;${i ? '' : 'border-left:2px solid var(--gray-200);'}">${k === 'conv'
+          ? `<span data-conv="${id}" title="Apne aap: (Sales Target ₹ ÷ Avg order ₹) ÷ Counter visit × 100"></span>`
+          : `<input type="number" min="0" step="any" data-u="${id}" data-k="${k}" value="${(B[id] || {})[k] || ''}"${['t_value', 'avg', 'visits'].includes(k) ? ` oninput="mecaBenchConv(${id})"` : ''} style="width:84px;padding:6px;border:1px solid var(--gray-200);border-radius:6px;text-align:center"/>`}</td>`).join('')).join('')}
         <td style="${td};${stR}"><button class="btn btn-sm btn-primary" onclick="mecaSaveBench(${id},this)">Save</button></td></tr>`).join('')}</tbody></table></div>`);
+  people.forEach(([id]) => mecaBenchConv(id));
   const md = document.querySelector('#mecaBenchModal .modal');
   if (md) md.style.cssText += ';width:96vw;max-width:96vw;height:92dvh;display:flex;flex-direction:column;overflow:hidden';
 }
@@ -23367,12 +23379,12 @@ function renderMeca() {
   };
   const BENCH_OF = { scotCalls: 'calls', scotConv: 'callConv', scotValue: 'callValue', scotAvg: 'callAvg' }; // SCOT columns ← the calling benchmarks
   // Order Value ₹ = the company's Sales Target; every other metric = the salesman's commit (client 2026-12-01).
-  const tgt = (k0, r, b) => { const k = BENCH_OF[k0] || k0, v = b && (k === 'value' ? b.t_value : b[k]); return !v ? null : (MECA_COUNT_KEYS.includes(k) || k === 'value') ? v * days(r) / (MECA_PERIOD_DAYS[b.period] || 1) : v; };
+  const tgt = (k0, r, b) => { const k = BENCH_OF[k0] || k0, v = b && (k === 'value' ? b.t_value : k === 'conv' ? mecaConvTarget(b) : b[k]); return !v ? null : (MECA_COUNT_KEYS.includes(k) || k === 'value') ? v * days(r) / (MECA_PERIOD_DAYS[b.period] || 1) : v; };
   const SC = Object.fromEntries(Object.keys(ACT).map(k => [k, (r, b) => { const a = ACT[k](r), t = tgt(k, r, b); return a == null || !t ? null : scoreOf(a, t); }]));
   const PCT_KEYS = ['conv', 'nbdConv', 'collVsOrder', 'callConv', 'scotConv'], RS_KEYS = ['value', 'avg', 'o2dValue', 'o2dAvg', 'scotValue', 'scotAvg', 'nbdValue', 'nbdAvg', 'coll', 'collAvg', 'callValue', 'callAvg'];
   const tag = (k, v) => v == null ? '—' : PCT_KEYS.includes(k) ? (Math.round(v * 10) / 10) + '%' : (RS_KEYS.includes(k) ? '₹' : '') + fmt(v);
-  const anyB = k => people.some(p => (B[p.id] || {})[k]);
-  const score = (k, l) => anyB(k) ? [{ l: '🎯 ' + l, score: 1, v: (r, p) => r && (B[p.id] || {})[k] ? scoreTxt(SC[k](r, B[p.id])) : '' }] : [];
+  const anyB = k => people.some(p => k === 'conv' ? mecaConvTarget(B[p.id]) : (B[p.id] || {})[k]);
+  const score = (k, l) => anyB(k) ? [{ l: '🎯 ' + l, score: 1, v: (r, p) => r && (k === 'conv' ? mecaConvTarget(B[p.id]) : (B[p.id] || {})[k]) ? scoreTxt(SC[k](r, B[p.id])) : '' }] : [];
   // One column per person for the whole period (client 2026-10-31). A score per section (client: "teeno ka alag
   // score, teeno ka commitment") = % of target achieved, averaged over that section's benchmarks; each metric capped
   // at 100 so a surplus on one doesn't hide a shortfall on another ("0 = best" confused the client).
