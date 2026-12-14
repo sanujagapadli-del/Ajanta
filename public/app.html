@@ -23434,10 +23434,14 @@ function renderMeca() {
     // Minus / plus vs target under the number (client video 2026-11-27: "MECA negative dikhana tha").
     // Always minus (client 2026-12-01: "MECA complete minus mai aayega"): short of target = −x%, met or above = 0%.
     // Conversion too (client 2026-12-14, Girdhar): 90 visits × 50% = 45 should order, 10 did → (45 − 10) ÷ 45 = −77.8%.
-    const dev = t ? Math.min(0, Math.round((a || 0) * 100 / t - 100)) : null;
+    // With a target the Conversion % itself is the share of the target reached (client 2026-12-14: "−78 sahi, 11.1% galat",
+    // "dono milke 100"): 10 ÷ 45 = 22.2% over −77.8%. The plain order ÷ visit % stays on hover.
+    const CONV = ['conv', 'nbdConv', 'scotConv'].includes(k) && t;
+    const shown = CONV ? Math.min(100, (a || 0) * 100 / t) : a;
+    const dev = !t ? null : CONV ? Math.round((Math.min(100, (a || 0) * 100 / t) - 100) * 10) / 10 : Math.min(0, Math.round((a || 0) * 100 / t - 100));
     const devLine = dev == null ? '' : `<div style="font-size:10.5px;font-weight:800;color:${dev < 0 ? 'var(--color-danger)' : 'var(--color-success-text)'}">${dev}%</div>`;
     const click = MECA_DET_OF[k] ? ` onclick="mecaDetail('${jsArg(x.p.id)}','${MECA_DET_OF[k]}','${jsArg(x.p.name + ' — ' + (MECA_COL_LABEL[k] || k))}')"` : '';
-    return `<td style="${td};text-align:center;font-weight:700;font-size:13.5px;color:${color};cursor:pointer"${t ? ` title="Target ${tag(k, t)} · click = list"` : ' title="Click = list"'}${click}>${tag(k, a)}${devLine}</td>`;
+    return `<td style="${td};text-align:center;font-weight:700;font-size:13.5px;color:${color};cursor:pointer"${t ? ` title="${CONV ? `Order ÷ visit = ${tag(k, a)} · target ${tag(k, t)} ka ${tag(k, shown)} poora` : `Target ${tag(k, t)}`} · click = list"` : ' title="Click = list"'}${click}>${tag(k, shown)}${devLine}</td>`;
   };
   const GROUPS = [
     ['crr', 'Visit CRR', '#1d4ed8', 'Counter Visited = Beat page se (sirf jahan sach me visit hui — yes / sir ke sath). Order / Order Value = O2D se: purane counter ke saare order (Lead FMS wale naye counter NBD me), us salesman ke naam jiski beat me wo counter hai, warna O2D "Order By".', [['visits', 'Counter Visited'], ['ordered', 'Order (counter)'], ['conv', 'Conversion %'], ['value', 'Order Value ₹'], ['avg', 'Avg Order']]],
