@@ -23180,6 +23180,29 @@ async function waDeleteDrip(id) {
 // MECA — salesman market report (client voice note, 2026-10-14)
 // ══════════════════════════════════════════════════════
 let mecaData = null, mecaBust = 0;
+// Click any MECA number → the records behind it (client 2026-12-14: "MECA me sab clickable karo").
+const MECA_DET_OF = { visits: 'visits', ordered: 'crr', value: 'crr', conv: 'visits,crr', avg: 'crr', nbdLeads: 'nbdLeads', leadCalls: 'leadCalls', nbd: 'nbdVisits',
+  nbdWon: 'nbdWon', nbdConv: 'nbdLeads,nbdWon', nbdValue: 'nbdValue', nbdAvg: 'nbdValue', collCount: 'coll', coll: 'coll', collAvg: 'coll', collVsOrder: 'coll,crr',
+  scotCalls: 'scotCalls', scotOrders: 'scotOrders', scotConv: 'scotCalls,scotOrders', scotValue: 'scotOrders', scotAvg: 'scotOrders', o2dOrders: 'o2d', o2dValue: 'o2d', o2dAvg: 'o2d' };
+const MECA_DET_LABEL = { visits: 'Counter visit (Beat)', crr: 'O2D order (purana counter)', coll: 'Collection', nbdLeads: 'Lead', leadCalls: 'Lead FMS call', nbdVisits: 'Naya counter visit',
+  nbdWon: 'Converted lead', nbdValue: 'NBD order', scotCalls: 'SCOT call', scotOrders: 'SCOT order', o2d: 'O2D order (CRM)', callOrd: 'Call se order' };
+const MECA_COL_LABEL = {};
+async function mecaDetail(uid, groups, title) {
+  if (!mecaData || !groups) return;
+  vrlModal('mecaDetModal', `${scotModalHead('mecaDetModal', esc(title))}<div class="empty ui-skel" aria-busy="true">Loading…</div>`, 900);
+  const r = await api(`/api/meca/detail?from=${mecaData.from}&to=${mecaData.to}&uid=${encodeURIComponent(uid)}&g=${encodeURIComponent(groups)}`);
+  const box = document.getElementById('mecaDetModal'); if (!box) return;
+  const body = box.querySelector('.ui-skel') || box.querySelector('.meca-det');
+  if (!body) return;
+  if (r.error) { body.outerHTML = `<div class="empty meca-det">⚠️ ${esc(r.error)}</div>`; return; }
+  const items = r.items || [], multi = groups.includes(','), hasAmt = items.some(x => x.amt), hasNo = items.some(x => x.no);
+  const sum = items.reduce((a, x) => a + (Number(x.amt) || 0), 0);
+  const per = multi ? groups.split(',').map(g => { const l = items.filter(x => x.g === g); return `${MECA_DET_LABEL[g] || g}: <b>${l.length}</b>${l.some(x => x.amt) ? ` · ₹${Math.round(l.reduce((a, x) => a + (Number(x.amt) || 0), 0)).toLocaleString('en-IN')}` : ''}`; }).join(' &nbsp;|&nbsp; ') : '';
+  body.outerHTML = `<div class="meca-det"><div style="font-size:12.5px;color:var(--gray-600);margin-bottom:8px">${esc(fmtDateDMY(mecaData.from))} – ${esc(fmtDateDMY(mecaData.to))} · <b>${items.length}</b> entry${hasAmt ? ` · kul <b>₹${Math.round(sum).toLocaleString('en-IN')}</b>` : ''}${per ? `<div style="margin-top:4px">${per}</div>` : ''}</div>
+    ${items.length ? `<div class="table-wrap" style="max-height:65vh;overflow:auto"><table style="font-size:12.5px"><thead><tr><th>Tareekh</th>${r.all ? '<th>Kaun</th>' : ''}${multi ? '<th>Kya</th>' : ''}${hasNo ? '<th>No.</th>' : ''}<th>Naam</th>${hasAmt ? '<th style="text-align:right">₹</th>' : ''}<th>Note</th></tr></thead><tbody>
+    ${items.map(x => `<tr><td style="white-space:nowrap">${esc(fmtDateDMY(x.d))}</td>${r.all ? `<td>${esc(x.who)}</td>` : ''}${multi ? `<td style="font-size:11.5px;color:var(--gray-600)">${esc(MECA_DET_LABEL[x.g] || x.g)}</td>` : ''}${hasNo ? `<td style="white-space:nowrap">${esc(x.no || '')}</td>` : ''}<td><b>${esc(x.name || '—')}</b></td>${hasAmt ? `<td style="text-align:right;font-weight:700">${x.amt ? '₹' + Math.round(x.amt).toLocaleString('en-IN') : ''}</td>` : ''}<td style="font-size:11.5px;color:var(--gray-600)">${esc(x.note || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">Is samay me koi entry nahi</div>'}</div>`;
+}
 // MECA meets every week (client spec 2026-10-31), so it opens on last week, Mon–Sat.
 function mecaLastWeek() { const [a, b] = misPeriodRange('lastweek'); return [a, owsYmd(new Date(new Date(b + 'T00:00:00').getTime() - 86400000))]; }
 function mecaSetLastWeek() { [document.getElementById('mecaFrom').value, document.getElementById('mecaTo').value] = mecaLastWeek(); loadMeca(); }
@@ -23390,16 +23413,16 @@ function renderMeca() {
   const KT = rows.reduce((a, r) => add(a, r), zero());
   const allValue = k => k.value + k.callValue + k.nbdValue;
   const pctOf = (a, b) => b ? Math.round(a * 1000 / b) / 10 : null;
-  const kpi = (_, label, val, sub) => `<div style="flex:1;min-width:190px;background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:12px 16px">
+  const kpi = (g, label, val, sub) => `<div style="flex:1;min-width:190px;background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;padding:12px 16px${g ? `;cursor:pointer" title="Click = list" onclick="mecaDetail('all','${g}','${jsArg(label)}')` : ''}">
     <div style="font-size:11.5px;font-weight:800;color:var(--gray-500);text-transform:uppercase;letter-spacing:.04em">${label}</div>
     <div style="font-size:24px;font-weight:900;color:var(--gray-900);margin:2px 0">${val}</div>${sub ? `<div style="font-size:11px;color:var(--gray-500);margin-top:2px">${sub}</div>` : ''}</div>`;
   const vc = pctOf(KT.ordered, KT.visited), cc = pctOf(KT.callOrders, KT.calls);
   const kpis = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-    ${kpi('', 'Total Order Value', '₹' + fmt(allValue(KT)), `Visit ₹${fmt(KT.value)} · NBD ₹${fmt(KT.nbdValue)} · Call ₹${fmt(KT.callValue)}`)}
-    ${kpi('', 'Total Collection', '₹' + fmt(KT.collection), `${fmt(KT.collCount)} counter · order ka ${pctOf(KT.collection, KT.value) ?? '—'}%`)}
-    ${kpi('', 'Visit Conversion', vc == null ? '—' : vc + '%', `${fmt(KT.ordered)} order / ${fmt(KT.visited)} visit`)}
-    ${kpi('', 'Call Conversion', cc == null ? '—' : cc + '%', `${fmt(KT.callOrders)} order / ${fmt(KT.calls)} call`)}
-    ${kpi('', 'ERP Sales (O2D)', '₹' + fmt(KT.o2dValue), `${fmt(KT.o2dOrders)} order CRM ne call karke daale`)}
+    ${kpi('crr,nbdValue,callOrd', 'Total Order Value', '₹' + fmt(allValue(KT)), `Visit ₹${fmt(KT.value)} · NBD ₹${fmt(KT.nbdValue)} · Call ₹${fmt(KT.callValue)}`)}
+    ${kpi('coll', 'Total Collection', '₹' + fmt(KT.collection), `${fmt(KT.collCount)} counter · order ka ${pctOf(KT.collection, KT.value) ?? '—'}%`)}
+    ${kpi('visits,crr', 'Visit Conversion', vc == null ? '—' : vc + '%', `${fmt(KT.ordered)} order / ${fmt(KT.visited)} visit`)}
+    ${kpi('leadCalls,scotCalls,callOrd', 'Call Conversion', cc == null ? '—' : cc + '%', `${fmt(KT.callOrders)} order / ${fmt(KT.calls)} call`)}
+    ${kpi('o2d', 'ERP Sales (O2D)', '₹' + fmt(KT.o2dValue), `${fmt(KT.o2dOrders)} order CRM ne call karke daale`)}
   </div>`;
   // One table, vertical (client 2026-10-31: "ek hi table", "format vertical karo", "sirf simple numbers rakho"): a row
   // per metric grouped by section (each ending in Score + Commit), a column per person, Total last. Cells are plain
@@ -23412,7 +23435,8 @@ function renderMeca() {
     // Always minus (client 2026-12-01: "MECA complete minus mai aayega"): short of target = −x%, met or above = 0%.
     const dev = t ? Math.min(0, Math.round((a || 0) * 100 / t - 100)) : null;
     const devLine = dev == null ? '' : `<div style="font-size:10.5px;font-weight:800;color:${dev < 0 ? 'var(--color-danger)' : 'var(--color-success-text)'}">${dev}%</div>`;
-    return `<td style="${td};text-align:center;font-weight:700;font-size:13.5px;color:${color}"${t ? ` title="Target ${tag(k, t)}"` : ''}>${tag(k, a)}${devLine}</td>`;
+    const click = MECA_DET_OF[k] ? ` onclick="mecaDetail('${jsArg(x.p.id)}','${MECA_DET_OF[k]}','${jsArg(x.p.name + ' — ' + (MECA_COL_LABEL[k] || k))}')"` : '';
+    return `<td style="${td};text-align:center;font-weight:700;font-size:13.5px;color:${color};cursor:pointer"${t ? ` title="Target ${tag(k, t)} · click = list"` : ' title="Click = list"'}${click}>${tag(k, a)}${devLine}</td>`;
   };
   const GROUPS = [
     ['crr', 'Visit CRR', '#1d4ed8', 'Counter Visited = Beat page se (sirf jahan sach me visit hui — yes / sir ke sath). Order / Order Value = O2D se: purane counter ke saare order (Lead FMS wale naye counter NBD me), us salesman ke naam jiski beat me wo counter hai, warna O2D "Order By".', [['visits', 'Counter Visited'], ['ordered', 'Order (counter)'], ['conv', 'Conversion %'], ['value', 'Order Value ₹'], ['avg', 'Avg Order']]],
@@ -23421,13 +23445,14 @@ function renderMeca() {
     ['scot', 'SCOT (CRR calling)', '#d97706', 'SC CRR ka MECA — SCOT page ki calls aur orders, jisne call / order kiya uske naam par. Benchmark = Calls / Call conv % / Call order ₹ / Call avg.', [['scotCalls', 'Calls'], ['scotOrders', 'Order (call se)'], ['scotConv', 'Conversion %'], ['scotValue', 'Order Value ₹'], ['scotAvg', 'Avg Order']]],
     ['o2d', 'ERP Sales (O2D)', '#0891b2', 'Sirf wo order jo CRM ne call karke O2D me daale (O2D "Order By" = CRM), cancel chhod kar, CD % ke baad.', [['o2dOrders', 'Orders'], ['o2dValue', 'Order Value ₹'], ['o2dAvg', 'Avg Order']]]
   ];
+  GROUPS.forEach(([, sec, , , cols]) => cols.forEach(([k, l]) => { MECA_COL_LABEL[k] = sec + ' · ' + l; }));
   // SOCT is not in this table (client 2026-10-31) — so callers with nothing else (SCOT, SC-NBD) drop out of it.
   const shown = list.filter(x => x.p.id !== 0 && (x.t.visited || x.t.ordered || x.t.collCount || x.t.nbdVisits || x.t.nbdWon || x.t.nbdLeads || x.t.leadCalls || x.t.scotCalls || x.t.scotOrders || x.t.o2dOrders));
   const stot = shown.reduce((a, x) => { SUMS.forEach(k => { a[k] += x.t[k] || 0; }); return a; }, zero());
   const sticky = 'position:sticky;left:0;z-index:1;';
   const subOf = x => typeof x.p.id === 'string' ? 'O2D "Order By" naam' : !x.t.visited && !x.t.collCount ? (x.t.scotCalls || x.t.scotOrders ? 'SCOT calling' : x.t.nbdLeads || x.t.leadCalls ? 'Lead FMS' : 'sirf O2D order') : x.t.days + ' din';
   const lbl = (k, l, extra = '') => `<td style="${td};${sticky}background:var(--surface);white-space:nowrap;font-size:12.5px;font-weight:700;cursor:pointer;color:${mecaSort === k ? 'var(--color-primary)' : 'var(--gray-700)'};${extra}" title="Is par click = isi se sort (dobara click = Rohit, Girdhar… wala order)" onclick="mecaSort=mecaSort==='${jsArg(k)}'?'seq':'${jsArg(k)}';renderMeca()">${l}</td>`;
-  const totCell = v => `<td style="${td};text-align:center;font-weight:900;font-size:13.5px;border-left:2px solid var(--gray-200);background:var(--gray-50)">${v}</td>`;
+  const totCell = (v, k) => `<td style="${td};text-align:center;font-weight:900;font-size:13.5px;border-left:2px solid var(--gray-200);background:var(--gray-50)${k && MECA_DET_OF[k] ? `;cursor:pointer" title="Click = sab ki list" onclick="mecaDetail('all','${MECA_DET_OF[k]}','${jsArg('Total — ' + (MECA_COL_LABEL[k] || k))}')"` : '"'}>${v}</td>`;
   const tbl = `<div style="background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden;margin-bottom:14px">
     <div style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--gray-100)">
       <div style="font-size:14px;font-weight:800;color:var(--gray-900)">Salesman-wise MECA <span style="font-size:12px;font-weight:600;color:var(--gray-500)">${shown.length} log · ${esc(fmtDateDMY(mecaData.from))} – ${esc(fmtDateDMY(mecaData.to))}</span></div>
@@ -23442,7 +23467,7 @@ function renderMeca() {
         <th style="${th};text-align:center;color:var(--gray-900);border-left:2px solid var(--gray-200)">Total</th></tr></thead>
       <tbody>${GROUPS.map(([sec, t, c, note, cols]) => `
         <tr><td colspan="${shown.length + 2}" title="${esc(note)}" style="padding:9px 12px;background:var(--gray-50);border-top:3px solid ${c};border-bottom:1px solid var(--gray-200)"><span style="position:sticky;left:12px;font-weight:900;color:${c};font-size:13.5px">${t}</span></td></tr>
-        ${cols.map(([k, l]) => `<tr>${lbl(k, l)}${shown.map(x => tac(k, x)).join('')}${totCell(tag(k, ACT[k](stot)))}</tr>`).join('')}
+        ${cols.map(([k, l]) => `<tr>${lbl(k, l)}${shown.map(x => tac(k, x)).join('')}${totCell(tag(k, ACT[k](stot)), k)}</tr>`).join('')}
         ${SCORE_KEYS[sec] ? `<tr>${lbl('score_' + sec, 'Score', 'background:var(--gray-50)')}${shown.map(x => scoreCell(x, sec)).join('')}${totCell('')}</tr>
         <tr><td style="${td};${sticky}background:var(--gray-50);white-space:nowrap;font-size:12.5px;font-weight:700;color:var(--gray-700)" title="${cm.next ? fmtDateDMY(cm.next) : ''} se shuru hafte me kitna score laayenge — % (jaise 90)">Commit (next week)</td>${shown.map(x => commitCell(x, sec)).join('')}${totCell('')}</tr>` : ''}`).join('')}</tbody>
     </table></div></div>`;

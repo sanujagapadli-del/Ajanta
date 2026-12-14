@@ -15565,7 +15565,9 @@ app.put('/api/meca/commit', requireAuth, async (req, res) => {
   } catch (err) { sendServerError(res, err); }
 });
 // One period's MECA day rows (person × date).
-async function mecaCompute(from, to) {
+// det = also keep the records behind each number (r.items[group]) for the click-through list (client 2026-12-14: "MECA me sab clickable karo").
+async function mecaCompute(from, to, det = false) {
+  const it = (r, g, x) => { if (det) ((r.items = r.items || {})[g] = r.items[g] || []).push(x); };
   await beatTables();
   const [[counters], [entries]] = await Promise.all([
     db.query('SELECT id, user_id, counter_name, beat_day, party_name FROM beat_counters WHERE active=1'),
@@ -15579,7 +15581,7 @@ async function mecaCompute(from, to) {
   for (const e of entries) {
     if (e.lead_d && e.lead_d === e.d) continue; // the counter's first visit = its Lead FMS market-visit lead (NBD), not CRR
     const r = row(e.user_id, e.d);
-    if (beatVisited(e)) { r.visited++; const bd = beatDow(e.beat_day); if (!bd) r.upcountry++; else if (bd === isoDow(e.d)) r.beatHit++; } else if (e.visit) r.notVisited++;
+    if (beatVisited(e)) { r.visited++; it(r, 'visits', { d: e.d, name: e.counter_name, note: e.visit }); const bd = beatDow(e.beat_day); if (!bd) r.upcountry++; else if (bd === isoDow(e.d)) r.beatHit++; } else if (e.visit) r.notVisited++;
     // CRR orders no longer from the Beat entry (client 2026-11-11: "O2D aur Lead FMS se bhi data lena hai") — see O2D below.
     // Collection no longer from the Beat entry — see Cheque FMS below.
   }
@@ -15603,9 +15605,9 @@ async function mecaCompute(from, to) {
     const skip = e => { if (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_FIELD_ERROR') return [[]]; throw e; };
     await collectPayTable();
     const [[pays], [chqs]] = await Promise.all([
-      db.query(`SELECT receipt_by AS uid, DATE_FORMAT(paid_on,'%Y-%m-%d') AS d, amount FROM collect_payments
+      db.query(`SELECT receipt_by AS uid, DATE_FORMAT(paid_on,'%Y-%m-%d') AS d, amount, party, mode FROM collect_payments
         WHERE source='cheque-fms' AND receipt_by IS NOT NULL AND receipt_by > 0 AND paid_on BETWEEN ? AND ?`, [from, to]).catch(skip),
-      db.query(`SELECT salesman_user_id AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, amount FROM cheques
+      db.query(`SELECT salesman_user_id AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, amount, party_name AS party, cheque_no, 'Cheque' AS mode FROM cheques
         WHERE salesman_user_id IS NOT NULL AND cancelled_at IS NULL AND COALESCE(clearance,'')<>'Bounce' AND amount > 0
           AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [from, to]).catch(skip)
     ]);
@@ -15613,40 +15615,40 @@ async function mecaCompute(from, to) {
       const v = Number(p.amount) || 0;
       if (!(v > 0)) continue;
       const r = row(Number(p.uid), p.d);
-      r.collCount++; r.collection += v;
+      r.collCount++; r.collection += v; it(r, 'coll', { d: p.d, name: p.party, amt: v, note: [p.mode, p.cheque_no].filter(Boolean).join(' ') });
     }
   }
   const noTable = e => { if (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_FIELD_ERROR') return [[]]; throw e; };
   await withLeadTables(() => null); // leads.order_amt / market (client MECA spec 2026-10-31)
   // Lead FMS visits / calls, with the ₹ typed when the result was "Order Mil Gaya".
-  const [leadEv] = await db.query(`SELECT ev.event, ev.user_id, DATE_FORMAT(ev.created_at,'%Y-%m-%d') AS d, ev.detail, l.order_amt FROM lead_events ev
+  const [leadEv] = await db.query(`SELECT ev.event, ev.user_id, DATE_FORMAT(ev.created_at,'%Y-%m-%d') AS d, ev.detail, l.order_amt, l.lead_code, l.shop_name FROM lead_events ev
     LEFT JOIN leads l ON l.id=ev.lead_id WHERE ev.event IN ('visit','call') AND ev.created_at >= ? AND ev.created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [from, to]).catch(noTable);
   for (const l of leadEv) {
     if (!l.user_id) continue;
     const r = row(l.user_id, l.d), order = /^Order Mil Gaya/.test(l.detail || '');
-    if (l.event === 'visit') r.nbdVisits++;
+    if (l.event === 'visit') { r.nbdVisits++; it(r, 'nbdVisits', { d: l.d, no: l.lead_code, name: l.shop_name, note: 'Lead FMS visit · ' + (l.detail || '') }); }
     else {
       // SC-NBD (counters called for an appointment): a salesman / sample visit fixed = her conversion.
-      r.calls++; r.leadCalls++;
+      r.calls++; r.leadCalls++; it(r, 'leadCalls', { d: l.d, no: l.lead_code, name: l.shop_name, note: l.detail });
       if (/^(Salesman Bhejo|Sample Leke Bhejo)/.test(l.detail || '')) r.appts++;
-      if (order) { r.callOrders++; r.callValue += Number(l.order_amt) || 0; }
+      if (order) { r.callOrders++; r.callValue += Number(l.order_amt) || 0; it(r, 'callOrd', { d: l.d, no: l.lead_code, name: l.shop_name, amt: Number(l.order_amt) || 0, note: 'Lead FMS call' }); }
     }
   }
   // A salesman's own new-counter visit = the Outgoing "Market Visit" lead they enter (that is how the team works —
   // no Lead FMS visit had ever been fixed / done by 2026-10-31), on the day it was entered.
-  const [mkt] = await db.query(`SELECT COALESCE(salesman_user_id, created_by) AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d FROM leads
+  const [mkt] = await db.query(`SELECT COALESCE(salesman_user_id, created_by) AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, lead_code, shop_name FROM leads
     WHERE lead_type='Outgoing' AND source='Market Visit' AND cancelled_at IS NULL AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [from, to]).catch(noTable);
-  for (const l of mkt) if (l.uid) row(l.uid, l.d).nbdVisits++;
-  const [added] = await db.query(`SELECT COALESCE(salesman_user_id, created_by) AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d FROM leads
+  for (const l of mkt) if (l.uid) { const r = row(l.uid, l.d); r.nbdVisits++; it(r, 'nbdVisits', { d: l.d, no: l.lead_code, name: l.shop_name, note: 'Market Visit lead' }); }
+  const [added] = await db.query(`SELECT COALESCE(salesman_user_id, created_by) AS uid, DATE_FORMAT(created_at,'%Y-%m-%d') AS d, lead_code, shop_name, source FROM leads
     WHERE cancelled_at IS NULL AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, [from, to]).catch(noTable);
-  for (const l of added) if (l.uid) row(l.uid, l.d).nbdLeads++;
+  for (const l of added) if (l.uid) { const r = row(l.uid, l.d); r.nbdLeads++; it(r, 'nbdLeads', { d: l.d, no: l.lead_code, name: l.shop_name, note: l.source }); }
   // Converted = any lead closed as Order / Dealer Onboarded in the range, by call or visit — credited to whoever
   // visited it, else the lead's salesman / whoever entered it, on the closing day; ₹ from "Order Mil Gaya".
   // All converted leads (any date): those closed in the range count as converted; their O2D orders below are the NBD order value.
-  const [wonAll] = await db.query(`SELECT id, shop_name, COALESCE(visit_user_id, salesman_user_id, created_by) AS uid, DATE_FORMAT(closed_at,'%Y-%m-%d') AS d, result, order_amt FROM leads
+  const [wonAll] = await db.query(`SELECT id, lead_code, shop_name, COALESCE(visit_user_id, salesman_user_id, created_by) AS uid, DATE_FORMAT(closed_at,'%Y-%m-%d') AS d, result, order_amt FROM leads
     WHERE result IN ('Order','Dealer Onboarded') AND cancelled_at IS NULL`).catch(noTable);
   const wonInRange = wonAll.filter(l => l.uid && l.d >= from && l.d <= to);
-  for (const l of wonInRange) row(l.uid, l.d).nbdWon++;
+  for (const l of wonInRange) { const r = row(l.uid, l.d); r.nbdWon++; it(r, 'nbdWon', { d: l.d, no: l.lead_code, name: l.shop_name, note: l.result, amt: Number(l.order_amt) || 0 }); }
   // Shop name → converted lead, to find the new counter's orders in O2D: names compared without case / spaces /
   // punctuation, and the O2D name may carry more ("Mahadev electronic" = "Mahadev electronics Merta road"). Only
   // names of 2+ words and 8+ letters, so a bare "Electronics" can't catch other counters.
@@ -15671,6 +15673,13 @@ async function mecaCompute(from, to) {
   scotC.forEach(c => { const r = row(Number(c.uid) || 0, c.d), n = Number(c.n) || 0; r.calls += n; r.scotCalls += n; });
   const [scotO] = await db.query(`SELECT created_by AS uid, DATE_FORMAT(order_date,'%Y-%m-%d') AS d, COUNT(*) AS n, SUM(amount) AS v FROM scot_orders WHERE order_date BETWEEN ? AND ? GROUP BY created_by, order_date`, [from, to]).catch(noTable);
   scotO.forEach(o => { const r = row(Number(o.uid) || 0, o.d), n = Number(o.n) || 0, v = Number(o.v) || 0; r.callOrders += n; r.callValue += v; r.scotOrders += n; r.scotValue += v; });
+  if (det) {
+    const [[sc], [so]] = await Promise.all([
+      db.query(`SELECT c.called_by AS uid, DATE_FORMAT(c.call_date,'%Y-%m-%d') AS d, d.name FROM scot_calls c LEFT JOIN scot_dealers d ON d.id=c.dealer_id WHERE c.call_date BETWEEN ? AND ?`, [from, to]).catch(noTable),
+      db.query(`SELECT o.created_by AS uid, DATE_FORMAT(o.order_date,'%Y-%m-%d') AS d, o.amount, o.items, d.name FROM scot_orders o LEFT JOIN scot_dealers d ON d.id=o.dealer_id WHERE o.order_date BETWEEN ? AND ?`, [from, to]).catch(noTable)]);
+    sc.forEach(c => it(row(Number(c.uid) || 0, c.d), 'scotCalls', { d: c.d, name: c.name }));
+    so.forEach(o => { const r = row(Number(o.uid) || 0, o.d), x = { d: o.d, name: o.name, amt: Number(o.amount) || 0, note: o.items }; it(r, 'scotOrders', x); it(r, 'callOrd', { ...x, note: 'SCOT · ' + (o.items || '') }); });
+  }
   // ERP sales (client 2026-10-31: "ERP me kahin se bhi sale ho, MECA me aaye") = every order booked in O2D in the range,
   // under its "Order By" (salesman profile's O2D names, else a user of that name, else the name itself). O2D is where
   // every order — Beat, SCOT, Lead FMS — gets booked, so it is shown on its own, never added to those.
@@ -15684,22 +15693,23 @@ async function mecaCompute(from, to) {
       if (o.cancelled || d < from || d > to) continue;
       const v = (o.products || []).filter(x => !x.cancelled).reduce((a, x) => a + (Number(x.rate) || 0) * (Number(x.qty) || 0), 0) * (100 - (Number(o.discountPct) || 0)) / 100;
       const owner = ownerOf(o.orderBy);
-      if (owner === crmOwner) { const r = row(owner, d); r.o2dOrders++; r.o2dValue += v; }
+      const ox = { d, no: o.orderNo, name: o.counterName, amt: v, note: o.orderBy ? 'Order By: ' + o.orderBy : '' };
+      if (owner === crmOwner) { const r = row(owner, d); r.o2dOrders++; r.o2dValue += v; it(r, 'o2d', ox); }
       // NBD order value (client 2026-10-31): an order from a counter that came through Lead FMS and converted —
       // credited to that lead's person on the order date.
       const lead = leadOfCounter(o.counterName);
-      if (lead) { const nr = row(lead.uid, d); nr.nbdOrders++; nr.nbdValue += v; nbdMatched.add(lead.id); }
+      if (lead) { const nr = row(lead.uid, d); nr.nbdOrders++; nr.nbdValue += v; nbdMatched.add(lead.id); it(nr, 'nbdValue', ox); }
       // CRR order (client 2026-11-11) = every other O2D order (old counters), whether or not the visit was filled in Beat —
       // under the salesman whose beat has that counter, else the order's "Order By". Order (counter) = counters, not orders.
       else if (v > 0) {
         const uid = beatOwnerOf(o.counterName) ?? ownerOf(o.orderBy), cr = row(uid, d), ck = `${uid}|${d}|${ckey(o.counterName)}`;
         if (!crrSeen.has(ck)) { crrSeen.add(ck); cr.ordered++; }
-        cr.value += v;
+        cr.value += v; it(cr, 'crr', ox);
       }
     }
   } catch (e) { console.warn('meca o2d:', e.message); }
   // No O2D order found for a converted lead → the ₹ typed on "Order Mil Gaya", on the closing day.
-  for (const l of wonInRange) if (!nbdMatched.has(l.id) && l.result === 'Order' && Number(l.order_amt) > 0) { const r = row(l.uid, l.d); r.nbdOrders++; r.nbdValue += Number(l.order_amt); }
+  for (const l of wonInRange) if (!nbdMatched.has(l.id) && l.result === 'Order' && Number(l.order_amt) > 0) { const r = row(l.uid, l.d); r.nbdOrders++; r.nbdValue += Number(l.order_amt); it(r, 'nbdValue', { d: l.d, no: l.lead_code, name: l.shop_name, amt: Number(l.order_amt), note: 'Lead FMS "Order Mil Gaya" ₹ (O2D me nahi mila)' }); }
   const list = Object.values(rows).filter(r => r.visited || r.notVisited || r.ordered || r.collection || r.nbdVisits || r.nbdPlanned || r.nbdLeads || r.refs || r.calls || r.callOrders || r.o2dOrders);
   return { rows: list, refs };
 }
@@ -15740,6 +15750,34 @@ async function mecaScope(req) {
   if (await hasPageGrant(req, 'scot')) ids.add(0);
   return ids;
 }
+// Click-through list behind any MECA number (client 2026-12-14): uid = a person's id ('o2d:Name' / 0 = SCOT) or 'all'
+// (the Total column = everyone this viewer may see); g = record group(s), comma separated.
+const MECA_DET_GROUPS = ['visits', 'crr', 'coll', 'nbdLeads', 'leadCalls', 'nbdVisits', 'nbdWon', 'nbdValue', 'scotCalls', 'scotOrders', 'o2d', 'callOrd'];
+app.get('/api/meca/detail', requireAuth, async (req, res) => {
+  try {
+    if (!(await hasPageGrant(req, 'meca'))) return res.status(403).json({ error: 'No access to MECA' });
+    const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    const { from, to } = req.query;
+    if (!isYmd(from) || !isYmd(to) || from > to || (Date.parse(to) - Date.parse(from)) / 86400000 >= 400) return res.status(400).json({ error: 'Dates sahi nahi' });
+    const groups = String(req.query.g || '').split(',').filter(g => MECA_DET_GROUPS.includes(g));
+    if (!groups.length) return res.status(400).json({ error: 'Kya dekhna hai — pata nahi' });
+    const uidQ = String(req.query.uid || ''), all = uidQ === 'all';
+    const uid = all ? null : /^\d+$/.test(uidQ) ? Number(uidQ) : uidQ;
+    const scope = await mecaScope(req);
+    const mine = id => !scope || scope.has(Number(id));
+    if (!all && !mine(uid)) return res.status(403).json({ error: 'Ye aapke liye nahi' });
+    const cur = await mecaCompute(from, to, true);
+    const rows = cur.rows.filter(r => (all ? mine(r.userId) : r.userId === uid) && r.items);
+    const ids = [...new Set(rows.map(r => r.userId))].filter(v => typeof v === 'number' && v > 0);
+    const [users] = ids.length ? await db.query('SELECT id, name FROM users WHERE id IN (?)', [ids]) : [[]];
+    const nameOf = Object.fromEntries(users.map(u => [u.id, u.name]));
+    const who = id => id === 0 ? 'SCOT' : typeof id === 'string' ? id.slice(4) : nameOf[id] || `User ${id}`;
+    const items = [];
+    rows.forEach(r => groups.forEach(g => (r.items[g] || []).forEach(x => items.push({ ...x, g, who: who(r.userId) }))));
+    items.sort((a, b) => b.d.localeCompare(a.d) || String(a.name || '').localeCompare(String(b.name || '')));
+    res.json({ items, all });
+  } catch (err) { sendServerError(res, err); }
+});
 app.get('/api/meca', requireAuth, async (req, res) => {
   try {
     if (!(await hasPageGrant(req, 'meca'))) return res.status(403).json({ error: 'No access to MECA' });
