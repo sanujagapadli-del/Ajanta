@@ -27020,11 +27020,17 @@ function openLeadEdit(id, focusCard) {
       <div>${L('Market')}<input id="${p}_market" value="${esc(l.market || '')}" style="${CHQ_INPUT}"/></div>
       <div>${L('Source')}<select id="${p}_source" style="${CHQ_INPUT}">${leadMeta.sources.map(s => `<option ${s === l.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
     </div>
+    ${L('Salesman (jo lead laya / us area ka)')}<select id="${p}_sm" style="${CHQ_INPUT}"><option value="">— None —</option>${l.salesmanUserId ? `<option value="${l.salesmanUserId}" selected>${esc(l.salesmanName || '')}</option>` : ''}</select>
     ${L('Requirement (product)')}${leadReqSelectHtml(`${p}_reqcat`, l.reqCategory)}
     ${L('Note')}<input id="${p}_req" value="${esc(l.requirement)}" style="${CHQ_INPUT}"/>
     ${L(l.cardPhoto ? 'Visiting Card / Shop Photo (badalni ho to nayi lagayein)' : 'Visiting Card / Shop Photo')}<input type="file" id="${p}_card" accept="image/*" capture="environment" onchange="onChequePhotoSelected(this,'${p}_cardPv')" style="${CHQ_INPUT}"/><div id="${p}_cardPv" style="font-size:12px;margin:-6px 0 8px"></div>
     <button class="btn btn-primary" onclick="submitLeadAction(${id},'edit',this)">Save changes</button></div>`;
   if (focusCard) { const c = document.getElementById(`${p}_card`); c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.click(); }
+  // Salesman fix on old leads (client video 2026-12-14: Priyanka ki daali leads me "Brought by" sahi salesman ho)
+  leadUserList().then(users => { const sel = document.getElementById(`${p}_sm`); if (!sel) return;
+    const cur = String(l.salesmanUserId || '');
+    sel.innerHTML = '<option value="">— None —</option>' + users.map(u => `<option value="${u.id}" ${String(u.id) === cur ? 'selected' : ''}>${esc(u.name)}</option>`).join('')
+      + (cur && !users.some(u => String(u.id) === cur) ? `<option value="${cur}" selected>${esc(l.salesmanName || '')}</option>` : ''); });
 }
 async function leadPromptAction(id, action, question) {
   const reason = await uiPrompt(question);
@@ -27050,7 +27056,7 @@ async function submitLeadAction(id, kind, btnEl, preset) {
     if (!body.remark) { showToast('Remark likhein', 'error'); return; }
   } else if (kind === 'edit') {
     const e = s => document.getElementById(`leadE_${id}_${s}`).value.trim();
-    body = { shopName: e('shop'), contactName: e('contact'), mobile: e('mobile'), city: e('city'), area: e('area'), market: e('market'), source: e('source'), reqCategory: e('reqcat'), requirement: e('req'), cardPhoto: document.getElementById(`leadE_${id}_card`).dataset.compressed || '' };
+    body = { shopName: e('shop'), contactName: e('contact'), mobile: e('mobile'), city: e('city'), area: e('area'), market: e('market'), source: e('source'), reqCategory: e('reqcat'), requirement: e('req'), salesmanUserId: e('sm'), cardPhoto: document.getElementById(`leadE_${id}_card`).dataset.compressed || '' };
   }
   const orig = btnEl ? btnEl.textContent : '';
   if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Saving…'; }

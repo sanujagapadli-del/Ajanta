@@ -18227,9 +18227,18 @@ app.put('/api/lead-fms/:id/action/:action', requireAuth, async (req, res) => {
       await db.query('UPDATE leads SET shop_name=?, contact_name=?, mobile=?, city=?, area=?, market=?, req_category=?, requirement=?, source=? WHERE id=?',
         [leadStr(b.shopName, 255), leadStr(b.contactName, 255), mobile, leadStr(b.city, 255), leadStr(b.area, 255), leadStr(b.market, 120), leadStr(b.reqCategory, 100), leadStr(b.requirement, 1000), leadStr(b.source, 40), l.id]);
       // Visiting card added / replaced later (client 2026-12-12: "lead form mai card dalna bhul jaye to baad mai update").
+      // Salesman who brought the lead, fixable on old leads (client video 2026-12-14); '' = none. Sent only by the edit form.
+      let smNote = null;
+      if (b.salesmanUserId !== undefined && Number(b.salesmanUserId || 0) !== Number(l.salesman_user_id || 0)) {
+        const sid = Number(b.salesmanUserId) || null;
+        const [[su]] = sid ? await db.query('SELECT name FROM users WHERE id=?', [sid]) : [[null]];
+        if (sid && !su) return fail('Salesman not found');
+        await db.query('UPDATE leads SET salesman_user_id=?, salesman_name=? WHERE id=?', [sid, su ? su.name : null, l.id]);
+        smNote = `salesman: ${l.salesman_name || '—'} → ${su ? su.name : '—'}`;
+      }
       const card = b.cardPhoto ? await uploadPhotoToDrive(b.cardPhoto, `${l.lead_code}-card-${Date.now()}.jpg`) : null;
       if (card) await db.query('UPDATE leads SET card_photo=? WHERE id=?', [card, l.id]);
-      await logLeadEvent(l.id, 'edited', card ? (l.card_photo ? 'card photo changed' : 'card photo added') : null, uid);
+      await logLeadEvent(l.id, 'edited', [card ? (l.card_photo ? 'card photo changed' : 'card photo added') : null, smNote].filter(Boolean).join(' · ') || null, uid);
     } else if (action === 'cancel') {
       if (!acc.seeAll) return fail('Only SC-NBD / admin can cancel a lead', 403);
       const reason = leadStr(b.reason, 500);
