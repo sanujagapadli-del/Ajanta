@@ -26833,12 +26833,12 @@ async function openNewLeadModal(opts = {}) {
     ${L('Note')}<textarea id="nlReq" rows="2" placeholder="e.g. 10 piece chahiye · catalogue maanga" style="${CHQ_INPUT};resize:vertical"></textarea>
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;margin-bottom:8px;cursor:pointer"><input type="checkbox" id="nlIsRef" onchange="document.getElementById('nlRefWrap').style.display=this.checked?'':'none';if(this.checked)loadO2dCounterNames()"/> Ye dealer kisi dealer ke reference se aaya hai</label>
     <div id="nlRefWrap" style="display:none">${L('Reference kis dealer ne diya?', true)}<input id="nlRefDealer" list="noCounterNameList" placeholder="Type karke list se dealer chunein" style="${CHQ_INPUT}"/></div>
-    <div id="nlSalesmanWrap" style="display:${leadMe.seeAll ? '' : 'none'}">${L('Salesman (jo dealer se mila / us area ka)')}<select id="nlSalesman" style="${CHQ_INPUT}"><option value="">— None —</option></select></div>
+    <div id="nlSalesmanWrap" style="display:${leadMe.seeAll || !_nlBeat ? '' : 'none'}">${L('Salesman (jo dealer se mila / us area ka)')}<select id="nlSalesman" style="${CHQ_INPUT}"><option value="">— None —</option></select></div>
     <div style="font-size:11.5px;color:var(--gray-500);margin-bottom:10px">Mobile ya card photo me se ek zaroori hai. Lead save hote hi SC-NBD ke dashboard par call aa jayegi.</div>
     <button class="btn btn-primary" id="nlSubmitBtn" style="width:100%;justify-content:center;padding:12px" onclick="submitNewLead()">Save Lead</button>`;
   document.getElementById('newLeadModal').classList.add('open');
   leadPickType(document.querySelector(`#nlType .tab[data-v="${leadMe.seeAll && !_nlBeat ? 'Incoming' : 'Outgoing'}"]`));
-  if (leadMe.seeAll) {
+  if (leadMe.seeAll || !_nlBeat) { // every login picks the salesman (client 2026-12-14: SC CRR ki ID me nahi dikh raha tha)
     const users = await leadUserList();
     document.getElementById('nlSalesman').innerHTML = '<option value="">— None —</option>' + users.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('');
   }
@@ -26858,7 +26858,7 @@ async function submitNewLead(force) {
   const v = id => document.getElementById(id).value.trim();
   const body = { leadType: typeEl ? typeEl.dataset.v : '', source: v('nlSource'), shopName: v('nlShop'), contactName: v('nlContact'), mobile: v('nlMobile'),
     city: v('nlCity'), area: v('nlArea'), market: v('nlMarket'), reqCategory: v('nlReqCat'), requirement: v('nlReq'), cardPhoto: document.getElementById('nlCard').dataset.compressed || '', firstCall: v('nlFirstCall'), force: !!force };
-  if (leadMe.seeAll && v('nlSalesman')) body.salesmanUserId = Number(v('nlSalesman'));
+  if ((leadMe.seeAll || !_nlBeat) && v('nlSalesman')) body.salesmanUserId = Number(v('nlSalesman'));
   if (body.leadType === 'Outgoing') body.beatDay = v('nlBeatDay');
   if (_nlBeat) {
     if (body.leadType !== 'Outgoing') { err.textContent = 'Naya counter = Outgoing (market visit) lead'; err.style.display = 'block'; return; }
