@@ -15817,6 +15817,8 @@ function o2dPendingItems() {
   const out = [];
   // Items parked in 📦 Stock kam (since 2026-12-03) show there, not here — unless ✕ hataya (then it's a lost sale).
   const parked = new Set(((o2dShort && o2dShort.rows) || []).filter(s => s.status !== 'dropped').map(s => s.parent_order_no + '|' + s.product));
+  // …and since 2026-12-15 a Not Available item becomes its own order "<order>-P<n>" on Hold — that order carries it now.
+  (o2dData || []).forEach(o => { const m = String(o.orderNo || '').match(/^(.+)-P\d+$/); if (m && !o.cancelled) (o.products || []).forEach(p => parked.add(m[1] + '|' + p.productName)); });
   (o2dData || []).forEach(o => (o.products || []).forEach(p => {
     if (p.availability !== 'No' || parked.has(o.orderNo + '|' + p.productName)) return;
     const qty = Number(p.qty) || 0, rate = Number(p.rate) || 0;
@@ -19466,8 +19468,17 @@ async function advanceO2dStep(orderNo, step) {
   // A partial split appended a brand-new Order No. server-side (point 1) —
   // that can't be faked into the in-memory o2dData the way a plain step
   // update below can, so just re-fetch for real this once.
+  // Not Available items became a new order on 📦 Hold — Stock nahi (client 2026-12-15) — re-fetch so it shows.
+  if (res.holdOrderNo && !hasPartial) {
+    showToast(`✅ Saved — Not Available item ka naya order ${res.holdOrderNo} bana, 📦 Hold (Stock nahi) me hai`);
+    const fresh = await api('/api/o2d-fms');
+    if (Array.isArray(fresh)) { o2dData = fresh; window._lastO2dData = fresh; }
+    closeModal('o2dDetailModal');
+    refreshO2dAfterAction();
+    return;
+  }
   if (hasPartial) {
-    showToast('✅ Step recorded — shortfall split into a new pending order!');
+    showToast(res.holdOrderNo ? `✅ Saved — Not Available item ka naya order ${res.holdOrderNo} 📦 Hold me` : '✅ Step recorded — shortfall split into a new pending order!');
     const fresh = await api('/api/o2d-fms');
     if (Array.isArray(fresh)) { o2dData = fresh; window._lastO2dData = fresh; }
     closeModal('o2dDetailModal');

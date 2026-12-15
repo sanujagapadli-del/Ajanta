@@ -10186,9 +10186,11 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
          ON DUPLICATE KEY UPDATE on_hold=1, hold_reason=VALUES(hold_reason), hold_type='stock', hold_by=VALUES(hold_by), hold_at=VALUES(hold_at)`,
         [orderNo, 'Stock nahi — saare item Not Available (Good Check)', req.session.name || '']));
     }
-    // Some items Not Available, the rest go ahead (client 2026-12-03: "jo ek stock nahi tha vah bach gaya … order hi
-    // cancel ho gaya") — the left-out item waits in 📦 Stock kam (full qty) for ▶ Order banao when stock comes,
-    // instead of only being struck through on an order that later shows Dispatched.
+    // Some items Not Available, the rest go ahead → those items become a NEW order (<order>-P<n>, full qty) that goes
+    // straight to 📦 Hold — Stock nahi (client 2026-12-15: "stock not available krne pe jo item ka new order banke hold
+    // mai chala jaye"; was the 📦 Stock kam list + ▶ Order banao). Accounts already passed the parent, so the new
+    // order waits at Good Check; ▶ Resume when stock comes.
+    let holdOrderNo = null;
     if (stepNum === 2 && notAvailableRows && notAvailableRows.length) {
       try {
         const minRow = Math.min(...notAvailableRows), maxRow = Math.max(...notAvailableRows);
@@ -10196,17 +10198,44 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
           spreadsheetId: O2D_SHEET_ID, range: `'${O2D_TAB}'!B${minRow}:R${maxRow}`, valueRenderOption: 'UNFORMATTED_VALUE' });
         const wideRows = wide.data.values || [];
         const bOffset = colToIdx('B');
-        await ensureO2dShortItems();
+        const picked = [];
         for (const rn of notAvailableRows) {
           const wr = wideRows[rn - minRow] || [];
           const g = col => wr[colToIdx(col) - bOffset];
           if (g('Q') !== orderNo || !(Number(g('O')) > 0)) continue;
-          const b2p = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'].map(c => g(c) == null ? '' : g(c));
-          await db.query('INSERT INTO o2d_short_items (parent_order_no, party, product, qty, rate, row_json, created_by) VALUES (?,?,?,?,?,?,?)',
-            [orderNo, String(g('C') || '').slice(0, 255), String(g('M') || '').slice(0, 255), Number(g('O')) || 0, Number(g('N')) || 0,
-              JSON.stringify(b2p), req.session.userId || null]);
+          picked.push(['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'].map(c => g(c) == null ? '' : g(c)));
         }
-      } catch (e) { console.error('O2D not-available → stock kam:', e.message); }
+        if (picked.length) {
+          const existing = await sheetsApi.spreadsheets.values.get({
+            spreadsheetId: O2D_SHEET_ID, range: `'${O2D_TAB}'!Q${O2D_DATA_START_ROW}:R`, valueRenderOption: 'UNFORMATTED_VALUE' });
+          const prefix = `${orderNo}-P`;
+          let maxN = 0, maxOrderId = 0;
+          (existing.data.values || []).forEach(r => {
+            const on = String(r[0] || ''); if (on.startsWith(prefix)) { const n = parseInt(on.slice(prefix.length), 10); if (n) maxN = Math.max(maxN, n); }
+            const m = String(r[1] || '').match(/Order-(\d+)/); if (m) maxOrderId = Math.max(maxOrderId, parseInt(m[1], 10));
+          });
+          holdOrderNo = `${prefix}${maxN + 1}`;
+          const now = sfmsDateToSerial(new Date());
+          let nextId = maxOrderId + 1;
+          const rows = [];
+          for (const b2p of picked) {
+            b2p[10] = `Stock nahi — ${orderNo} se alag (Not Available at Good Check)`; // L = remark
+            const claimedId = await claimNextSeqValue('o2d_order_id', nextId);
+            nextId = claimedId + 1;
+            rows.push([now, ...b2p, holdOrderNo, `Order-${claimedId}`]);
+          }
+          const first = await o2dWriteRowsAtEnd(sheetsApi, rows);
+          if (first) {
+            const acc = O2D_STEPS[0];
+            await sheetsApi.spreadsheets.values.batchUpdate({ spreadsheetId: O2D_SHEET_ID, requestBody: { valueInputOption: 'RAW',
+              data: rows.flatMap((_, i) => [{ range: `'${O2D_TAB}'!${acc.actual}${first + i}`, values: [[now]] }, { range: `'${O2D_TAB}'!${acc.status}${first + i}`, values: [['Yes']] }]) } });
+          }
+          await withO2dOrderTables(() => db.query(
+            `INSERT INTO o2d_order_flags (order_no, on_hold, hold_reason, hold_type, hold_by, hold_at) VALUES (?,1,?,'stock',?,NOW())
+             ON DUPLICATE KEY UPDATE on_hold=1, hold_reason=VALUES(hold_reason), hold_type='stock', hold_by=VALUES(hold_by), hold_at=VALUES(hold_at)`,
+            [holdOrderNo, `Stock nahi — ${orderNo} ke Not Available item`, req.session.name || '']));
+        }
+      } catch (e) { console.error('O2D not-available → hold order:', e.message); holdOrderNo = null; }
     }
 
     // Make Bill (step 4) — WhatsApp the dealer as soon as the invoice is
@@ -10245,7 +10274,7 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
       } catch (e) { whatsappSkippedReason = e.message; }
     }
 
-    res.json({ success: true, rowsUpdated, whatsappSent, whatsappSkippedReason });
+    res.json({ success: true, rowsUpdated, whatsappSent, whatsappSkippedReason, holdOrderNo });
   } catch (err) {
     if (err.code === 403) return res.status(400).json({ error: 'Access denied — please share the sheet with the service account.' });
     sendServerError(res, err);
