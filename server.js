@@ -10426,11 +10426,18 @@ app.post('/api/o2d-fms/order/:orderNo/hold', requireAuth, async (req, res) => {
     // Good Check answers are cleared and the order is back at Good Check — not read as Cancelled.
     if (!hold) {
       const o = (await getO2dOrders()).find(x => x.orderNo === orderNo);
+      const sheetsApi = o ? await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']) : null;
       if (o && o.waitingStock) {
         const gc = O2D_STEPS[1];
-        const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
         const ranges = o.rows.flatMap(rn => [gc.actual, gc.status, ...gc.extra.map(e => e.col)].map(c => `'${O2D_TAB}'!${c}${rn}`));
         await sheetsApi.spreadsheets.values.batchClear({ spreadsheetId: O2D_SHEET_ID, requestBody: { ranges } });
+      }
+      // New Date / When to Send picked on Resume (client 2026-12-17) → columns E / F of every line of the order.
+      const dts = String(req.body.dateToSend || ''), wts = String(req.body.whenToSend || '').trim().slice(0, 60);
+      if (o && /^\d{4}-\d{2}-\d{2}$/.test(dts)) {
+        const serial = sfmsDateToSerial(new Date(dts + 'T00:00:00'));
+        await sheetsApi.spreadsheets.values.batchUpdate({ spreadsheetId: O2D_SHEET_ID, requestBody: { valueInputOption: 'RAW',
+          data: o.rows.flatMap(rn => [{ range: `'${O2D_TAB}'!E${rn}`, values: [[serial]] }, ...(wts ? [{ range: `'${O2D_TAB}'!F${rn}`, values: [[wts]] }] : [])]) } });
       }
     }
     await withO2dOrderTables(() => db.query(

@@ -20005,10 +20005,19 @@ async function o2dReloadAfterControl(msg) {
   refreshO2dAfterAction();
 }
 async function o2dSetHold(orderNo, hold) {
+  // Resume asks When / Date to Send again (client 2026-12-17: "resume karte time when to send date edit option").
   if (!hold) {
-    const res = await api(`/api/o2d-fms/order/${encodeURIComponent(orderNo)}/hold`, 'POST', { hold: false });
-    if (res.error) { showToast(res.error, 'error'); return; }
-    return o2dReloadAfterControl('▶ Order resumed');
+    const o = (o2dData || window._lastO2dData || []).find(x => x.orderNo === orderNo) || {};
+    const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+    const opts = ['Today', 'Tomorrow', 'Most Urgent', 'Talk to Salesman'];
+    vrlModal('o2dResumeModal', `${scotModalHead('o2dResumeModal', '▶ Resume ' + esc(orderNo))}
+      <label style="font-size:12px;font-weight:600">When to Send</label>
+      <select id="o2dRsWhen" onchange="const d=new Date(Date.now()+5.5*3600e3);if(this.value==='Tomorrow')d.setUTCDate(d.getUTCDate()+1);if(this.value==='Today'||this.value==='Tomorrow')document.getElementById('o2dRsDate').value=d.toISOString().slice(0,10)" style="${VRL_IN};margin-bottom:10px">
+        <option value="">-- Select --</option>${opts.map(x => `<option ${x === o.whenToSend ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <label style="font-size:12px;font-weight:600">Date to Send <span style="font-weight:400;color:var(--gray-500)">(pehle: ${o.dateToSend ? esc(fmtDate(o.dateToSend)) : '—'})</span></label>
+      <input type="date" id="o2dRsDate" min="${today}" value="${o.dateToSend && o.dateToSend >= today ? esc(o.dateToSend) : today}" style="${VRL_IN};margin-bottom:12px"/>
+      <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="o2dSaveResume('${o2dJsEsc(orderNo)}',this)">▶ Resume karo</button>`, 420);
+    return;
   }
   vrlModal('o2dHoldModal', `${scotModalHead('o2dHoldModal', '⏸ Hold ' + esc(orderNo))}
     <label style="display:flex;gap:8px;align-items:center;padding:10px;border:1.5px solid var(--gray-200);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="radio" name="o2dHoldType" value="stock" checked onchange="document.getElementById('o2dHoldReasonLbl').textContent='Kaunsa item nahi hai (optional)'"/> <b>📦 Stock not available</b> <span style="font-size:12px;color:var(--gray-500)">— Reports me "sale on hold for stock" alag dikhega</span></label>
@@ -20016,6 +20025,16 @@ async function o2dSetHold(orderNo, hold) {
     <label id="o2dHoldReasonLbl" style="font-size:12px;font-weight:600">Kaunsa item nahi hai (optional)</label>
     <input id="o2dHoldReason" placeholder="e.g. 48&quot; Runner brown khatam" style="${VRL_IN};margin-bottom:10px"/>
     <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="o2dSaveHold('${o2dJsEsc(orderNo)}',this)">⏸ Hold karo</button>`, 460);
+}
+async function o2dSaveResume(orderNo, btn) {
+  const whenToSend = document.getElementById('o2dRsWhen').value, dateToSend = document.getElementById('o2dRsDate').value;
+  if (!dateToSend) { showToast('Date to Send chunein', 'error'); return; }
+  const restore = btnLoading(btn, 'Saving…');
+  const res = await api(`/api/o2d-fms/order/${encodeURIComponent(orderNo)}/hold`, 'POST', { hold: false, whenToSend, dateToSend });
+  restore();
+  if (res.error) { showToast(res.error, 'error'); return; }
+  closeModal('o2dResumeModal');
+  o2dReloadAfterControl('▶ Order resumed — bhejne ki date ' + fmtDate(dateToSend));
 }
 async function o2dSaveHold(orderNo, btn) {
   const holdType = (document.querySelector('input[name="o2dHoldType"]:checked') || {}).value || 'other';
