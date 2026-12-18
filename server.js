@@ -17944,7 +17944,8 @@ function leadTasks(l, doersMap) {
     // Whoever entered the lead can call it too (client video 2026-12-11: Priyanka called her own lead L-135 but
     // only got "Sirf remark"), so it also lands in their Action Queue on the call date.
     const doers = (doersMap[1] || []).slice();
-    if (l.created_by && !doers.some(d => Number(d.id) === Number(l.created_by))) doers.push({ id: l.created_by, name: l.created_by_name || '' });
+    // Not when an admin entered it for a salesman (client 2026-12-18: L-131..134 by Gulshan must reach only Priyanka).
+    if (l.created_by && l.created_by_role !== 'admin' && !doers.some(d => Number(d.id) === Number(l.created_by))) doers.push({ id: l.created_by, name: l.created_by_name || '' });
     return [mk('call', planned, doers, { recall: !!l.next_call && +l.call_count > 0 })];
   }
   if (stage === 'schedule') return [mk('schedule', String(l.visit_needed_ymd || l.created_at_ymd), doersMap[2] || [])];
@@ -17953,7 +17954,7 @@ function leadTasks(l, doersMap) {
 }
 
 const LEAD_SELECT = `SELECT l.*, DATE_FORMAT(l.created_at,'%Y-%m-%d') AS created_at_ymd, DATE_FORMAT(l.visit_needed_at,'%Y-%m-%d') AS visit_needed_ymd,
-  DATE_FORMAT(l.next_call,'%Y-%m-%d') AS next_call, DATE_FORMAT(l.visit_date,'%Y-%m-%d') AS visit_date, cu.name AS created_by_name
+  DATE_FORMAT(l.next_call,'%Y-%m-%d') AS next_call, DATE_FORMAT(l.visit_date,'%Y-%m-%d') AS visit_date, cu.name AS created_by_name, cu.role AS created_by_role
   FROM leads l LEFT JOIN users cu ON cu.id=l.created_by`;
 
 function leadOut(l, doersMap) {
