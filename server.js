@@ -4892,7 +4892,7 @@ const SFMS_SHEET_ID = '1sim5xXi7uKiUdLh_O1NjWbB9b047p9VVW-Z8oAG1gSE';
 const SFMS_TAB = 'Complain FMS';
 const SFMS_HEADER_ROW = 6;
 const SFMS_DATA_START_ROW = 7;
-const SFMS_LAST_COL = 'BW';
+const SFMS_LAST_COL = 'BX';
 // Photos go to Drive (the sheet only keeps the link), so the old 40k-char
 // cell cap is gone: ~500 KB per photo, the browser shrinks to fit (2026-10-13).
 const SFMS_PHOTO_MAX_CHARS = 700000;
@@ -5010,7 +5010,9 @@ const SFMS_STEPS = [
       { key: 'cashStatus', col: 'BR', label: 'Cash Approval' },
       // Out of Warranty (Warranty step = No): what the customer paid (client 2026-11-18).
       { key: 'serviceCharge', col: 'BV', label: 'Service Charge (Out of Warranty)' },
-      { key: 'spareAmount', col: 'BW', label: 'Spare Part Amount (Out of Warranty)' }
+      { key: 'spareAmount', col: 'BW', label: 'Spare Part Amount (Out of Warranty)' },
+      // Which part the customer paid for (client 2026-12-18: "ye payment konse part ka hai").
+      { key: 'sparePart', col: 'BX', label: 'Paise kis part ke' }
     ],
     timeDelay: 'AU' }
 ];
@@ -5029,7 +5031,8 @@ const SFMS_NEW_COLUMN_HEADERS = {
   BT: 'Solve - Spares Fitted (JSON)',
   BU: 'Solve - Kya Kiya (Work Done)',
   BV: 'In/Out - Service Charge (Out of Warranty)',
-  BW: 'In/Out - Spare Part Amount (Out of Warranty)'
+  BW: 'In/Out - Spare Part Amount (Out of Warranty)',
+  BX: 'Paise kis part ke (spare)'
 };
 // Users page toggle: sees and can act on every Service FMS step, not just
 // the ones they're assigned to in Step Doers.
@@ -5756,6 +5759,7 @@ app.get('/api/service-fms/export.xlsx', requireAuth, async (req, res) => {
         'Cash Approval': inout.cashStatus,
         'Service Charge (OW)': inout.serviceCharge,
         'Spare Part Amount (OW)': inout.spareAmount,
+        'Paise kis part ke': inout.sparePart,
         'Closed On': c.closed ? sfmsDmy(inout.actual, true) : ''
       };
     });
@@ -6221,12 +6225,15 @@ function sfmsSolveDetails(body, takenItems) {
   const money = v => (v === '' || v == null ? 0 : Number(v));
   const svc = money(body.serviceCharge), spr = money(body.spareAmount);
   if (!(svc >= 0) || !(spr >= 0)) return { error: 'Customer se liye paise — service charge / spare amount sahi bharo' };
-  return { data: { workDone, spareUsedJson: JSON.stringify(used) }, cash: { svc: Math.round(svc * 100) / 100, spr: Math.round(spr * 100) / 100 } };
+  const part = String(body.sparePart || '').trim().slice(0, 200);
+  if (spr > 0 && !part) return { error: 'Spare part ke paise liye — kaunse part ke, wo bhi chuno' };
+  return { data: { workDone, spareUsedJson: JSON.stringify(used) }, cash: { svc: Math.round(svc * 100) / 100, spr: Math.round(spr * 100) / 100, part: spr > 0 ? part : '' } };
 }
 function sfmsSolveCashCells(row, cash) {
   if (!cash || !(cash.svc > 0 || cash.spr > 0)) return [];
   const ex = SFMS_STEPS.find(s => s.key === 'inout').extra, col = k => ex.find(e => e.key === k).col;
-  return [{ range: `'${SFMS_TAB}'!${col('serviceCharge')}${row}`, values: [[cash.svc || '']] }, { range: `'${SFMS_TAB}'!${col('spareAmount')}${row}`, values: [[cash.spr || '']] }];
+  return [{ range: `'${SFMS_TAB}'!${col('serviceCharge')}${row}`, values: [[cash.svc || '']] }, { range: `'${SFMS_TAB}'!${col('spareAmount')}${row}`, values: [[cash.spr || '']] },
+    { range: `'${SFMS_TAB}'!${col('sparePart')}${row}`, values: [[cash.part || '']] }];
 }
 async function sfmsTakenItems(sheetsApi, row) {
   const r = await sheetsApi.spreadsheets.values.batchGet({ spreadsheetId: SFMS_SHEET_ID,
@@ -6681,7 +6688,9 @@ async function sfmsHandleInOut(req, res, sheetsApi, row, stepDef, nowVal) {
   // the cash approver (Ajay sir) and the complaint closes on approval.
   const amt = v => { const n = Math.round(Number(v) * 100) / 100; return n > 0 ? n : 0; };
   const svc = amt(req.body.serviceCharge), spAmt = amt(req.body.spareAmount), owTotal = svc + spAmt;
-  data.push(cell(col('serviceCharge'), svc || ''), cell(col('spareAmount'), spAmt || ''));
+  const sparePart = String(req.body.sparePart || '').trim().slice(0, 200);
+  if (spAmt > 0 && !sparePart) return res.status(400).json({ error: 'Spare part amount bhara hai — kaunse part ke paise hain, wo bhi chuno' });
+  data.push(cell(col('serviceCharge'), svc || ''), cell(col('spareAmount'), spAmt || ''), cell(col('sparePart'), spAmt > 0 ? sparePart : ''));
   const settledCash = totalShort > 0 ? cashAmount : 0;
   let outcome;
   if (totalShort > 0 && !(cashAmount > 0)) {
@@ -6712,7 +6721,7 @@ async function sfmsHandleInOut(req, res, sheetsApi, row, stepDef, nowVal) {
     approverName = approver ? approver.name : '';
     const shortDetails = [
       ...clean.filter(x => x.shortQty > 0).map(x => `${x.item}: ${x.shortQty} short (took ${x.takenQty}, new ${x.newQty}, old ${x.oldQty})${settledCash ? ` — ₹${settledCash}` : ''}`),
-      ...(owTotal ? [`Out of Warranty — service charge ₹${svc}, spare part ₹${spAmt}`] : [])
+      ...(owTotal ? [`Customer se liye — service charge ₹${svc}, spare part ₹${spAmt}${spAmt > 0 && sparePart ? ` (${sparePart})` : ''}`] : [])
     ].join('; ');
     await db.query(
       `INSERT INTO sfms_cash_approvals (sheet_row, complain_no, customer, mechanic, amount, short_details, requested_by, requested_to)

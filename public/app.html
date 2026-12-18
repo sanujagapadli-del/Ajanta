@@ -15065,7 +15065,7 @@ function sfmsSolveSaved(c) {
   const s = sfmsStep(c, 'solve');
   const io = sfmsStep(c, 'inout');
   return { workDone: s.workDone || '', repairStatus: s.repairStatus || '', used: Object.fromEntries(sfmsParseJson(s.spareUsedJson).map(u => [u.item, u.usedQty])),
-    svc: io.serviceCharge || '', spr: io.spareAmount || '' };
+    svc: io.serviceCharge || '', spr: io.spareAmount || '', part: io.sparePart || '' };
 }
 function sfmsSolveFormHtml(c, compact) {
   const d = sfmsSolveDraft[c.row] || sfmsSolveSaved(c);
@@ -15086,7 +15086,8 @@ function sfmsSolveFormHtml(c, compact) {
     <div style="${lbl}">💰 Customer se paise liye? <span style="text-transform:none;font-weight:500">(jaise tubelight / spare becha — nahi liye to khaali chhodo; ${esc(sfmsCashApproverName || 'sir')} ke paas approval jayega)</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
       <input type="number" min="0" inputmode="decimal" id="sfmsSolveSvc_${c.row}" value="${esc(d.svc ?? '')}" placeholder="Service charge ₹" style="${st};flex:1;min-width:120px;margin-bottom:0"/>
-      <input type="number" min="0" inputmode="decimal" id="sfmsSolveSpr_${c.row}" value="${esc(d.spr ?? '')}" placeholder="Spare part ₹" style="${st};flex:1;min-width:120px;margin-bottom:0"/></div>`;
+      <input type="number" min="0" inputmode="decimal" id="sfmsSolveSpr_${c.row}" value="${esc(d.spr ?? '')}" placeholder="Spare part ₹" style="${st};flex:1;min-width:120px;margin-bottom:0"/>
+      <input type="text" list="sfmsItemNameList" id="sfmsSolvePart_${c.row}" value="${esc(d.part ?? '')}" placeholder="Kaunse part ke paise? (spare chuno)" style="${st};flex:2;min-width:180px;margin-bottom:0"/></div>`;
 }
 // A complaint's step form is drawn twice when its detail popup is open — in
 // the list row behind and in the popup — with the same element ids. Read the
@@ -15112,7 +15113,9 @@ function sfmsCollectSolve(row, c) {
   if (!repairStatus) return { error: 'Repair Status chuno — customer location par theek hua ya product office aaya' };
   const svc = (sfmsById(`sfmsSolveSvc_${row}`)?.value || '').trim(), spr = (sfmsById(`sfmsSolveSpr_${row}`)?.value || '').trim();
   if ([svc, spr].some(v => v && !(Number(v) >= 0))) return { error: 'Customer se liye paise — service charge / spare amount sahi bharo' };
-  return { body: { workDone, repairStatus, spareUsedJson: JSON.stringify(list), serviceCharge: svc, spareAmount: spr }, draft: { workDone, repairStatus, used, svc, spr } };
+  const part = (sfmsById(`sfmsSolvePart_${row}`)?.value || '').trim();
+  if (Number(spr) > 0 && !part) return { error: 'Spare part ke paise liye — kaunse part ke, wo bhi chuno' };
+  return { body: { workDone, repairStatus, spareUsedJson: JSON.stringify(list), serviceCharge: svc, spareAmount: spr, sparePart: part }, draft: { workDone, repairStatus, used, svc, spr, part } };
 }
 // What the mechanic said he fitted → pieces expected back at Check In/Out.
 function sfmsExpectedBack(c) {
@@ -15194,6 +15197,7 @@ function sfmsBuildSpareInRowsHtml(c) {
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <label style="font-size:11px;font-weight:600;margin:0;text-transform:none;letter-spacing:0">Service charge ₹<input type="number" min="0" id="sfmsInSvc_${c.row}" value="${esc(s.serviceCharge || '')}" placeholder="0" style="display:block;width:110px;padding:6px 7px;border:1.5px solid var(--gray-200);border-radius:6px;font-size:12px;box-sizing:border-box"/></label>
         <label style="font-size:11px;font-weight:600;margin:0;text-transform:none;letter-spacing:0">Spare part amount ₹<input type="number" min="0" id="sfmsInSpAmt_${c.row}" value="${esc(s.spareAmount || '')}" placeholder="0" style="display:block;width:110px;padding:6px 7px;border:1.5px solid var(--gray-200);border-radius:6px;font-size:12px;box-sizing:border-box"/></label>
+        <label style="font-size:11px;font-weight:600;margin:0;text-transform:none;letter-spacing:0;flex:1;min-width:160px">Kaunse part ke paise?<input type="text" list="sfmsItemNameList" id="sfmsInPart_${c.row}" value="${esc(s.sparePart || '')}" placeholder="Spare chuno" style="display:block;width:100%;padding:6px 7px;border:1.5px solid var(--gray-200);border-radius:6px;font-size:12px;box-sizing:border-box"/></label>
       </div>
     </div>`;
 }
@@ -15463,7 +15467,7 @@ async function sfmsSaveAddedSpares(row, btn) {
     const used = {};
     sfmsTakeoutItems(c).filter(x => x.item).forEach((it, i) => { const el = sfmsById(`sfmsSolveUsed_${row}_${i}`); if (el && el.value.trim() !== '') used[it.item] = Number(el.value); });
     sfmsSolveDraft[row] = { workDone: wd.value, repairStatus: sfmsById(`sfmsExtra_${row}_repairStatus`)?.value || '', used,
-      svc: sfmsById(`sfmsSolveSvc_${row}`)?.value || '', spr: sfmsById(`sfmsSolveSpr_${row}`)?.value || '' };
+      svc: sfmsById(`sfmsSolveSvc_${row}`)?.value || '', spr: sfmsById(`sfmsSolveSpr_${row}`)?.value || '', part: sfmsById(`sfmsSolvePart_${row}`)?.value || '' };
   }
   const restore = btnLoading(btn, 'Saving…');
   const res = await api(`/api/service-fms/${row}/add-spare`, 'POST', { spareOutJson: JSON.stringify(items), expectComplainNo: c.complainNo });
@@ -15558,7 +15562,10 @@ function sfmsCollectStepBody(row, step, stage) {
     if (svcEl) body.serviceCharge = svcEl.value.trim();
     if (spEl) body.spareAmount = spEl.value.trim();
     if ([body.serviceCharge, body.spareAmount].some(v => v && !(Number(v) >= 0))) return { error: 'Service charge / spare amount sahi bharo' };
-    ['qtyReturned', 'spareInJson', 'cashAmount', 'cashStatus', 'reasonIfShort', 'serviceCharge', 'spareAmount'].forEach(k => skipGenericKeys.add(k));
+    const partEl = sfmsById(`sfmsInPart_${row}`);
+    body.sparePart = partEl ? partEl.value.trim() : '';
+    if (Number(body.spareAmount) > 0 && !body.sparePart) return { error: 'Spare part amount bhara hai — kaunse part ke paise hain, wo bhi chuno' };
+    ['qtyReturned', 'spareInJson', 'cashAmount', 'cashStatus', 'reasonIfShort', 'serviceCharge', 'spareAmount', 'sparePart'].forEach(k => skipGenericKeys.add(k));
   }
 
   if (step === SN.solve) {
