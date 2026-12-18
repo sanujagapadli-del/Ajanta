@@ -32110,6 +32110,12 @@ function rplTaskFormHtml(r) {
     inner = `${rplSparesHtml(r)}
       ${L('Wapas aaye spare / repaired product check karo', true)}${radio(`${id}_sc`, [{ v: 'OK', l: '✅ Sab mil gaya — OK' }, { v: 'Short', l: '⚠️ Short / kami hai' }])}
       ${L('Remark')}<input id="${id}_remark" placeholder="Short ho to kya kam hai" style="${RPL_INPUT}"/>
+      ${rplOwPay(r) ? `<div style="border:1px solid var(--color-warning-border, #f5c26b);background:var(--color-warning-bg, #fff8e6);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">💰 Out of Warranty — payment${r.charges != null ? ` <span style="font-weight:400;color:var(--gray-500)">(rate bataya tha ${inr(r.charges)})</span>` : ''}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">
+          <div>${L('Service charge ₹', true)}<input id="${id}_owsvc" type="number" min="0" inputmode="decimal" oninput="rplOwTotal('${id}')" style="${RPL_INPUT}"/></div>
+          <div>${L('Spare part amount ₹', true)}<input id="${id}_owspr" type="number" min="0" inputmode="decimal" oninput="rplOwTotal('${id}')" style="${RPL_INPUT}"/></div></div>
+        <div id="${id}_owtot" style="font-size:12.5px;color:var(--gray-600)">Total: ₹0 — Handover par customer se ye lena hai</div></div>` : ''}
       <div style="display:flex;gap:8px">${btn('✓ Checked — aage Inform', 'sparecheck')}</div>`;
   } else if (t.key === 'repair') {
     inner = `<div style="font-size:13px;margin-bottom:10px">Mechanic: <b>${esc(r.mechanicName || '—')}</b>${r.leadDays ? ` · lead time ${r.leadDays} day(s)` : ''}</div>
@@ -32183,7 +32189,7 @@ function rplTaskFormHtml(r) {
       ${L('OTP (customer se)', true)}<input id="${id}_otp" inputmode="numeric" maxlength="6" placeholder="6 digit" style="${RPL_INPUT}"/>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">
         <div>${L('Receiver name')}<input id="${id}_recv" style="${RPL_INPUT}"/></div>
-        <div>${L('Charges received (₹)')}<input id="${id}_chr" type="number" min="0" value="${r.warranty === 'Out of Warranty' && r.customerAgreed === 'Yes' && r.charges != null ? r.charges : ''}" style="${RPL_INPUT}"/></div></div>
+        <div>${L('Charges received (₹)')}<input id="${id}_chr" type="number" min="0" value="${rplOwDue(r) ?? ''}" style="${RPL_INPUT}"/></div></div>
       ${rplMe.isAdmin ? `<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--gray-500);margin-bottom:10px"><input type="checkbox" id="${id}_nootp"/> Admin: bina OTP close karo (receiver name zaroori)</label>` : ''}
       <div style="display:flex;gap:8px">${btn('✓ Delivered', 'handover')}</div>`;
   }
@@ -32195,6 +32201,18 @@ function rplTaskFormHtml(r) {
   </div>`;
 }
 
+// Out of warranty, customer agreed to pay → Spare Check asks Service charge + Spare part amount (client 2026-12-18, like Complaint FMS In/Out).
+const rplOwPay = r => r.warranty === 'Out of Warranty' && r.customerAgreed === 'Yes';
+// Amount to take at Handover: the Spare Check bill when filled, else the rate told at the Warranty step.
+function rplOwDue(r) {
+  if (!rplOwPay(r)) return null;
+  if (r.owServiceCharge != null || r.owSpareAmount != null) return (Number(r.owServiceCharge) || 0) + (Number(r.owSpareAmount) || 0);
+  return r.charges != null ? r.charges : null;
+}
+function rplOwTotal(id) {
+  const n = k => Number((document.getElementById(`${id}_${k}`) || {}).value) || 0, el = document.getElementById(`${id}_owtot`);
+  if (el) el.textContent = `Total: ₹${(n('owsvc') + n('owspr')).toLocaleString('en-IN')} — Handover par customer se ye lena hai`;
+}
 function renderReplDetailBody(r) {
   const f = (label, val) => val ? `<div><div style="${RPL_LABEL}">${label}</div><div style="font-size:14px;color:var(--gray-800)">${val}</div></div>` : '';
   const info = `<div style="background:var(--gray-50);border:1px solid var(--border-light);border-radius:14px;padding:16px;margin-bottom:14px">
@@ -32216,6 +32234,7 @@ function renderReplDetailBody(r) {
       ${f('Mechanic', esc(r.mechanicName) + (r.leadDays ? ` · ${r.leadDays} day(s)` : ''))}
       ${r.spareIssueAt ? `<div style="grid-column:1/-1">${rplSparesHtml(r)}</div>` : ''}
       ${r.spareCheckAt ? f('Spare check', (r.spareCheckStatus === 'Short' ? '⚠️ Short' : '✅ OK') + (r.spareCheckRemark ? ' · ' + esc(r.spareCheckRemark) : '') + ` · ${fmtDateDMY(r.spareCheckAt, true)}`) : ''}
+      ${r.owServiceCharge != null || r.owSpareAmount != null ? f('OW payment', `Service ${inr(r.owServiceCharge || 0)} + Spare ${inr(r.owSpareAmount || 0)} = <b>${inr((r.owServiceCharge || 0) + (r.owSpareAmount || 0))}</b>`) : ''}
       ${f('Exchange item', esc(r.exchangeItem))}${r.exchangeOld ? f('Old piece', r.exchangeOld === 'stock' ? 'Checked OK — back in stock' : 'Reject Bin') : ''}
       ${r.cnNo ? f('Credit Note', esc(r.cnNo) + (r.cnAmount != null ? ` · ${inr(r.cnAmount)}` : '')) : ''}
       ${r.cnPhoto ? `<div>${rplPhoto(r.cnPhoto, 120)}</div>` : ''}${r.cnSentPhoto ? `<div>${rplPhoto(r.cnSentPhoto, 120)}</div>` : ''}
@@ -32292,7 +32311,7 @@ async function submitReplAction(id, action, btnEl, preset) {
     const it = rplData.find(x => x.id === id);
     body = { items: ((it && it.spareIssueItems) || []).map((x, i) => ({ used: val(`used_${i}`), returned: val(`ret_${i}`) })), remark: val('remark') };
   }
-  else if (action === 'sparecheck') body = { status: radio('sc'), remark: val('remark') };
+  else if (action === 'sparecheck') body = { status: radio('sc'), remark: val('remark'), owServiceCharge: val('owsvc'), owSpareAmount: val('owspr') };
   else if (action === 'repair') body = { tested: val('tested'), remark: val('remark') };
   else if (action === 'exchange') {
     const qtyEl = document.getElementById(`${p}_qty`);

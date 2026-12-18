@@ -12992,7 +12992,9 @@ async function ensureReplCols() {
     ['spare_issue_items', 'TEXT'], ['spare_issue_remark', 'VARCHAR(500)'], ['spare_issue_at', 'DATETIME'], ['spare_issue_by', 'INT'],
     ['takeout_items', 'TEXT'], ['takeout_remark', 'VARCHAR(500)'], ['takeout_at', 'DATETIME'], ['takeout_by', 'INT'],
     ['spare_check_status', 'VARCHAR(10)'], ['spare_check_remark', 'VARCHAR(500)'], ['spare_check_at', 'DATETIME'], ['spare_check_by', 'INT'],
-    ['delivery_user_id', 'INT'], ['delivery_name', 'VARCHAR(255)'], ['delivery_assigned_at', 'DATETIME'], ['delivery_assigned_by', 'INT']]);
+    ['delivery_user_id', 'INT'], ['delivery_name', 'VARCHAR(255)'], ['delivery_assigned_at', 'DATETIME'], ['delivery_assigned_by', 'INT'],
+    // Out of warranty: the bill, filled at Spare Check like Complaint FMS In/Out (client 2026-12-18).
+    ['ow_service_charge', 'DECIMAL(10,2)'], ['ow_spare_amount', 'DECIMAL(10,2)']]);
   await replMigrateStepsV2();
   // New Assign Delivery step (2026-10-26) starts with the Handover step's doers (Priyanka).
   if (!(await getAppSetting('repl_delivery_step_seeded'))) {
@@ -13219,6 +13221,7 @@ function replOut(r, doersMap) {
     spareIssueItems: replJson(r.spare_issue_items), spareIssueRemark: r.spare_issue_remark || '', spareIssueAt: r.spare_issue_at || null,
     takeoutItems: replJson(r.takeout_items), takeoutRemark: r.takeout_remark || '', takeoutAt: r.takeout_at || null,
     spareCheckStatus: r.spare_check_status || '', spareCheckRemark: r.spare_check_remark || '', spareCheckAt: r.spare_check_at || null,
+    owServiceCharge: num(r.ow_service_charge), owSpareAmount: num(r.ow_spare_amount),
     exchangeItem: r.exchange_item || '', exchangeOld: r.exchange_old || '', exchangeAt: r.exchange_at,
     informedAt: r.informed_at, informRemark: r.inform_remark || '',
     binAt: r.bin_at, binRemark: r.bin_remark || '', returnCondition: r.return_condition || '', rateToldTo: r.rate_told_to || '', cnNo: r.cn_no || '', cnAmount: num(r.cn_amount), cnPhoto: r.cn_photo || '', cnAt: r.cn_at,
@@ -13530,8 +13533,15 @@ app.put('/api/replacement-fms/:id/action/:action', requireAuth, async (req, res)
       if (!['OK', 'Short'].includes(b.status)) return fail('Wapas aaye spare / product check karke batayein — sab mila ya short?');
       const remark = t(b.remark);
       if (b.status === 'Short' && !remark) return fail('Kya short hai — remark likhein');
-      await db.query('UPDATE replacements SET spare_check_status=?, spare_check_remark=?, spare_check_at=NOW(), spare_check_by=? WHERE id=?', [b.status, remark || null, uid, r.id]);
-      await logReplEvent(r.id, 'sparecheck', `${b.status === 'OK' ? 'Spare / product sab mil gaya' : 'Short'}${remark ? ' · ' + remark : ''}`, uid);
+      // Out of warranty (customer agreed to pay): Service charge + Spare part amount, like Complaint FMS In/Out (client 2026-12-18).
+      const ow = r.warranty === 'Out of Warranty' && r.customer_agreed === 'Yes';
+      const amt = v => (v === '' || v == null ? NaN : Number(v));
+      const svc = amt(b.owServiceCharge), spr = amt(b.owSpareAmount);
+      if (ow && !(svc >= 0)) return fail('Out of warranty — Service charge ₹ likhein (nahi hai to 0)');
+      if (ow && !(spr >= 0)) return fail('Out of warranty — Spare part amount ₹ likhein (nahi hai to 0)');
+      await db.query('UPDATE replacements SET spare_check_status=?, spare_check_remark=?, spare_check_at=NOW(), spare_check_by=?, ow_service_charge=?, ow_spare_amount=? WHERE id=?',
+        [b.status, remark || null, uid, ow ? svc : null, ow ? spr : null, r.id]);
+      await logReplEvent(r.id, 'sparecheck', `${b.status === 'OK' ? 'Spare / product sab mil gaya' : 'Short'}${remark ? ' · ' + remark : ''}${ow ? ` · OW: service ₹${svc} + spare ₹${spr} = ₹${svc + spr}` : ''}`, uid);
     } else if (action === 'repair') {
       if (!need('repair')) return;
       if (!b.tested) return fail('Test the repaired product and tick "Tested OK"');
