@@ -19110,10 +19110,10 @@ async function loadO2dCounterNames() {
   document.getElementById('noCounterNameList').innerHTML = _o2dCounterNames.map(n => `<option value="${n.replace(/"/g,'&quot;')}">`).join('');
 }
 
-let _o2dProductNames = null; // cached across modal opens — Product Master workbook rarely changes
+let _o2dProductNames = null; // cached across modal opens
 async function loadO2dProductNames() {
   if (!_o2dProductNames || !_o2dProductNames.length) {
-    const r = await api('/api/o2d-fms/product-names').catch(() => null);
+    const r = await api('/api/o2d-fms/product-names?from=stock').catch(() => null); // Stock (IMS) items only (client 2026-12-18)
     _o2dProductNames = r && Array.isArray(r.products) && r.products.length ? r.products : null; // not kept when it failed
     if (!_o2dProductNames) return;
   }

@@ -1120,6 +1120,14 @@ async function stockMergedKeys() {
 }
 app.get('/api/o2d-fms/product-names', requireAuth, async (req, res) => {
   try {
+    // O2D New Order: the item list comes from Stock (IMS) only (client 2026-12-18) — same names as the stock
+    // register, so Goods Takeout links to the right item. Empty IMS → falls through to the old mixed list.
+    if (req.query.from === 'stock') {
+      const ims = await imsCatalogForDropdowns().catch(() => ({ items: [] }));
+      const seen = new Set(), list = [];
+      ims.items.forEach(i => { const name = String(i.description).trim(), k = name.toLowerCase(); if (!seen.has(k)) { seen.add(k); list.push({ name, category: i.category || '' }); } });
+      if (list.length) return res.json({ products: list, from: 'stock' });
+    }
     const [{ products }, orders, ims] = await Promise.all([
       getMasterWorkbookData(),
       getO2dOrders().catch(() => []),
