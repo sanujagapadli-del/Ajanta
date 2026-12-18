@@ -27569,7 +27569,10 @@ function buildLeadDashboardTasks() {
   const empFilter = document.getElementById('dashEmployeeFilter');
   const empVal = empFilter ? empFilter.value : 'all';
   const isManager = ME.role === 'admin' || ME.role === 'hod' || ME.role === 'pc';
-  const seeAll = isManager && empVal === 'all' && d.me && (d.me.seeAll || (ME.role === 'pc' && d.me.listAll));
+  // Lead tasks reach only their doers' Dashboards — admins too (client 2026-12-18: L-131..134 showed on every
+  // admin's Dashboard). PC Follow-up (ME.role 'pc' while building) still lists every lead; an admin who picks
+  // one employee in the filter still sees that employee's lead tasks.
+  const seeAll = ME.role === 'pc' && empVal === 'all' && d.me && (d.me.seeAll || d.me.listAll);
   const doerId = isManager && empVal !== 'all' ? Number(empVal) : Number(ME.id);
   const today = d.today || '';
   const tasks = [];
