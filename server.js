@@ -6216,7 +6216,17 @@ function sfmsSolveDetails(body, takenItems) {
     const bad = used.find(u => !Number.isInteger(u.usedQty) || u.usedQty < 0 || u.usedQty > u.takenQty);
     if (bad) return { error: `${bad.item}: kitne lagaye (0 se ${bad.takenQty}) bharo` };
   }
-  return { data: { workDone, spareUsedJson: JSON.stringify(used) } };
+  // Customer se liye paise (client 2026-12-18, C-323 tubelight) — optional; saved to In/Out's BV/BW, so they go to
+  // the cash approver (Ajay sir) at Check In/Out like Out of Warranty charges.
+  const money = v => (v === '' || v == null ? 0 : Number(v));
+  const svc = money(body.serviceCharge), spr = money(body.spareAmount);
+  if (!(svc >= 0) || !(spr >= 0)) return { error: 'Customer se liye paise — service charge / spare amount sahi bharo' };
+  return { data: { workDone, spareUsedJson: JSON.stringify(used) }, cash: { svc: Math.round(svc * 100) / 100, spr: Math.round(spr * 100) / 100 } };
+}
+function sfmsSolveCashCells(row, cash) {
+  if (!cash || !(cash.svc > 0 || cash.spr > 0)) return [];
+  const ex = SFMS_STEPS.find(s => s.key === 'inout').extra, col = k => ex.find(e => e.key === k).col;
+  return [{ range: `'${SFMS_TAB}'!${col('serviceCharge')}${row}`, values: [[cash.svc || '']] }, { range: `'${SFMS_TAB}'!${col('spareAmount')}${row}`, values: [[cash.spr || '']] }];
 }
 async function sfmsTakenItems(sheetsApi, row) {
   const r = await sheetsApi.spreadsheets.values.batchGet({ spreadsheetId: SFMS_SHEET_ID,
@@ -6323,7 +6333,8 @@ app.post('/api/service-fms/:row/step/:stepNum/send-otp',
       solveData = [
         { range: `'${SFMS_TAB}'!${SFMS_SPARE_USED_COL}${row}`, values: [[det.data.spareUsedJson]] },
         { range: `'${SFMS_TAB}'!${SFMS_WORK_DONE_COL}${row}`, values: [[det.data.workDone]] },
-        { range: `'${SFMS_TAB}'!AK${row}`, values: [[req.body.repairStatus]] }
+        { range: `'${SFMS_TAB}'!AK${row}`, values: [[req.body.repairStatus]] },
+        ...sfmsSolveCashCells(row, det.cash)
       ];
     }
 
@@ -6840,10 +6851,12 @@ app.put('/api/service-fms/:row/step/:stepNum', requireAuth, async (req, res) => 
       return res.status(400).json({ error: 'Select whether it was repaired at the customer\'s location or the product came to the office' });
     }
 
+    let solveCash = null;
     if (stepNum === SFMS_N.solve) {
       const det = sfmsSolveDetails(req.body, await sfmsTakenItems(sheetsApi, row));
       if (det.error) return res.status(400).json({ error: det.error });
       Object.assign(req.body, det.data);
+      solveCash = det.cash;
       await sfmsEnsureColumns(sheetsApi);
     }
 
@@ -6904,6 +6917,7 @@ app.put('/api/service-fms/:row/step/:stepNum', requireAuth, async (req, res) => 
           batchData.push({ range: `'${SFMS_TAB}'!${e.col}${row}`, values: [[req.body[e.key]]] });
         }
       }
+      if (stepNum === SFMS_N.solve) batchData.push(...sfmsSolveCashCells(row, solveCash));
       if (stepDef.otpRequired) {
         // One-time use — clear so the same OTP can't be replayed.
         batchData.push({ range: `'${SFMS_TAB}'!${SFMS_OTP_CODE_COL}${row}:${SFMS_OTP_SENT_COL}${row}`, values: [['', '']] });
