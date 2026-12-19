@@ -203,6 +203,17 @@ body{font-family:'Inter',sans-serif;background:var(--app-bg);color:var(--gray-90
 .nav-group.has-active .nav-group-head svg:first-child{color:var(--sidebar-accent-bar);}
 .nav-group-items{overflow:hidden;max-height:900px;transition:max-height .28s ease;}
 .nav-group.collapsed .nav-group-items{max-height:0;}
+/* Favourites (client 2026-12-19): ☆ on a page → it shows at the top under ★ Favourites. */
+.nav-fav{margin-left:auto;flex-shrink:0;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:6px;
+  font-size:14px;line-height:1;color:var(--sidebar-icon-muted);opacity:0;transition:opacity .15s,color .15s,background .15s;cursor:pointer;}
+.nav-fav:hover{background:rgba(255,255,255,.12);color:#fbbf24;}
+.nav-fav.on{color:#fbbf24;}
+.sidebar:hover .nav-item:hover .nav-fav,.sidebar:hover .nav-fav.on,body.sb-pinned .sidebar .nav-item:hover .nav-fav,body.sb-pinned .sidebar .nav-fav.on,
+.sidebar.mobile-open .nav-fav{opacity:1;}
+.sidebar.mobile-open .nav-fav:not(.on){opacity:.45;}
+.nav-favs{margin-bottom:4px;}
+.nav-favs .nav-section-label{color:#fbbf24;}
+.sidebar.mobile-open .nav-favs .nav-section-label{opacity:1;}
 
 .sidebar-user{
   padding:13px;border-top:1px solid var(--sidebar-border);
@@ -1440,6 +1451,10 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
       <span class="nav-label-text">Approvals</span>
       <span id="approvalBadge" style="display:none;position:absolute;top:6px;right:8px;background:var(--color-danger);color:#fff;border-radius:50%;width:16px;height:16px;font-size:10px;font-weight:700;align-items:center;justify-content:center">0</span>
       <span id="transferBadge" style="display:none;position:absolute;top:6px;right:26px;background:var(--color-purple);color:#fff;border-radius:50%;width:16px;height:16px;font-size:10px;font-weight:700;align-items:center;justify-content:center">0</span>
+    </div>
+    <div id="navFavs" class="nav-favs" style="display:none">
+      <div class="nav-section-label">★ Favourites</div>
+      <div id="navFavsItems"></div>
     </div>
     <div class="nav-group" data-group="hr">
       <div class="nav-group-head" onclick="toggleNavGroup('hr')" title="HR & Attendance">
@@ -5643,8 +5658,66 @@ function refreshNavGroups() {
     const open = st && g.dataset.group in st ? st[g.dataset.group] : g.classList.contains('has-active');
     g.classList.toggle('collapsed', !open);
   });
+  renderNavFavs();
+}
+// ── Sidebar favourites (client 2026-12-19): ☆ next to a page pins it under
+// "★ Favourites" at the top. Per user, kept in this browser (no server call).
+function navFavKey() { return 'navFavs:' + ((typeof ME !== 'undefined' && ME && ME.id) || ''); }
+function navFavList() { try { const a = JSON.parse(localStorage.getItem(navFavKey()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function navPageOf(el) { return ((el.getAttribute('onclick') || '').match(/^navigate\('([^']+)'/) || [])[1] || ''; }
+function toggleNavFav(page, ev) {
+  if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+  if (!page) return;
+  const list = navFavList();
+  const i = list.indexOf(page);
+  if (i >= 0) list.splice(i, 1); else list.push(page);
+  try { localStorage.setItem(navFavKey(), JSON.stringify(list)); } catch (e) {}
+  renderNavFavs();
+}
+function renderNavFavs() {
+  const box = document.getElementById('navFavs'), wrap = document.getElementById('navFavsItems');
+  if (!box || !wrap) return;
+  const favs = navFavList();
+  const items = [...document.querySelectorAll('#sidebar .nav-group .nav-item[onclick^="navigate("]')];
+  // A ☆ on every page inside the categories (once).
+  items.forEach(el => {
+    let st = el.querySelector(':scope > .nav-fav');
+    if (!st) {
+      st = document.createElement('span');
+      st.className = 'nav-fav';
+      st.setAttribute('role', 'button');
+      st.onclick = ev => toggleNavFav(navPageOf(el), ev);
+      el.appendChild(st);
+    }
+    const on = favs.includes(navPageOf(el));
+    st.classList.toggle('on', on);
+    st.textContent = on ? '★' : '☆';
+    st.title = on ? 'Favourites se hatao' : 'Favourites me daalo';
+  });
+  const activePage = localStorage.getItem('lastPage');
+  wrap.innerHTML = '';
+  favs.forEach(page => {
+    const src = items.find(el => navPageOf(el) === page);
+    if (!src || src.style.display === 'none') return;
+    const g = src.closest('.nav-group');
+    if (g && g.style.display === 'none') return;
+    const c = src.cloneNode(true);
+    c.removeAttribute('id');
+    c.querySelectorAll('[id]').forEach(n => n.remove()); // badges stay on the original only
+    c.classList.toggle('active', page === activePage);
+    c.dataset.fav = page;
+    // Click opens the original page entry (same group highlight, same access).
+    c.removeAttribute('onclick');
+    c.onclick = () => src.click();
+    const st = c.querySelector('.nav-fav');
+    if (st) st.onclick = ev => toggleNavFav(page, ev);
+    wrap.appendChild(c);
+  });
+  box.style.display = wrap.children.length ? '' : 'none';
 }
 function markNavGroup(navEl) {
+  const curPage = navEl ? navPageOf(navEl) : '';
+  document.querySelectorAll('#navFavsItems .nav-item').forEach(c => c.classList.toggle('active', !!curPage && c.dataset.fav === curPage));
   document.querySelectorAll('.nav-group').forEach(g => g.classList.remove('has-active'));
   const g = navEl && navEl.closest('.nav-group');
   if (!g) return;
