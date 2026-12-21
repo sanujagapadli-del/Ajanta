@@ -21996,10 +21996,13 @@ async function collectEscSync(open) {
 }
 // The signed-in user's open escalation tasks (Dashboard). DB only.
 async function collectEscMine(uid) {
-  await collectEscTable();
+  await collectEscTable(); await collectTable();
   const [rows] = await db.query(`SELECT party_key, party, level, assignee_name, salesman_name, amount, max_days, bills_json, phone, call_outcome, call_remark,
       DATE_FORMAT(call_at,'%Y-%m-%d %H:%i:%s') AS call_at, DATE_FORMAT(next_date,'%Y-%m-%d') AS next_date, DATE_FORMAT(synced_at,'%Y-%m-%d %H:%i:%s') AS synced_at
-    FROM collect_escalations WHERE assignee_user_id=? AND (next_date IS NULL OR next_date<=CURDATE()) ORDER BY max_days DESC`, [uid]);
+    FROM collect_escalations e WHERE assignee_user_id=? AND (next_date IS NULL OR next_date<=CURDATE())
+      -- a call logged on Payment Follow-up with a future follow-up date also parks the task till then
+      AND NOT EXISTS (SELECT 1 FROM collect_actions a WHERE LOWER(TRIM(a.party))=e.party_key AND a.followup_date > CURDATE())
+    ORDER BY max_days DESC`, [uid]);
   return rows.map(r => ({ key: r.party_key, party: r.party, level: Number(r.level), assignee: r.assignee_name || '', salesman: r.salesman_name || '',
     amount: Number(r.amount) || 0, maxDays: Number(r.max_days) || 0, bills: (() => { try { return JSON.parse(r.bills_json || '[]'); } catch (e) { return []; } })(),
     phone: r.phone || '', callOutcome: r.call_outcome || '', callRemark: r.call_remark || '', callAt: r.call_at || '', nextDate: r.next_date || '', syncedAt: r.synced_at || '' }));
@@ -22019,8 +22022,31 @@ app.post('/api/collection-esc/:key/call', requireAuth, async (req, res) => {
     const [[ok]] = await db.query('SELECT ? > CURDATE() AS future, ? <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) AS near', [next, next]);
     if (!ok.future) return res.status(400).json({ error: 'Follow-up date aaj ke baad ki honi chahiye' });
     if (!ok.near) return res.status(400).json({ error: 'Follow-up date 30 din ke andar rakhein' });
+    const remark = String(b.remark || '').trim().slice(0, 500) || null;
     await db.query('UPDATE collect_escalations SET call_outcome=?, call_remark=?, call_at=NOW(), call_by=?, next_date=? WHERE party_key=?',
-      [outcome, String(b.remark || '').trim().slice(0, 500) || null, req.session.userId, next, key]);
+      [outcome, remark, req.session.userId, next, key]);
+    // Same call on Payment Follow-up too (one call, one record for the team): each overdue bill gets the
+    // call it was waiting for — 30/25-day call, the follow-up that fell due, else a follow-up for today.
+    try {
+      await collectTable();
+      const [[e]] = await db.query('SELECT party, bills_json FROM collect_escalations WHERE party_key=?', [key]);
+      let bills = []; try { bills = JSON.parse((e && e.bills_json) || '[]'); } catch (x) { bills = []; }
+      const [[clk]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y%m%d') AS d, DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS ymd");
+      for (const bl of bills) {
+        const bk = collectKey({ party: e.party, billRef: bl.billRef });
+        const [acts] = await db.query("SELECT step, DATE_FORMAT(followup_date,'%Y-%m-%d') AS fu FROM collect_actions WHERE bill_key=? AND step<>'msg15' ORDER BY done_at DESC", [bk]);
+        const has = st => acts.some(a => a.step === st);
+        const W = COLLECT_STEPS;
+        let step;
+        if (bl.days >= W.call30.from && bl.days <= W.call30.to && !has('call30')) step = 'call30';
+        else if (bl.days >= W.call25.from && bl.days <= W.call25.to && !has('call25')) step = 'call25';
+        else if (acts[0] && acts[0].fu && acts[0].fu <= clk.ymd && !has('f' + acts[0].fu.replace(/-/g, ''))) step = 'f' + acts[0].fu.replace(/-/g, '');
+        else step = 'f' + clk.d;
+        await db.query(`INSERT INTO collect_actions (bill_key, step, party, bill_ref, outcome, remark, followup_date, done_by) VALUES (?,?,?,?,?,?,?,?)
+          ON DUPLICATE KEY UPDATE outcome=VALUES(outcome), remark=VALUES(remark), followup_date=VALUES(followup_date), done_by=VALUES(done_by), done_at=NOW()`,
+          [bk, step, String(e.party).slice(0, 255), String(bl.billRef).slice(0, 100), outcome.slice(0, 60), remark ? `Dashboard: ${remark}`.slice(0, 500) : 'Dashboard se call', next, req.session.userId]);
+      }
+    } catch (x) { console.error('[collect-esc → follow-up]', x.message); }
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
 });
