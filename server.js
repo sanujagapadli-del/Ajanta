@@ -20073,8 +20073,35 @@ app.put('/api/checklist-master', requireAuth, requireChecklistManager, async (re
     const to = Number(assignedTo || key.assignedTo);
     const [[target]] = await db.query('SELECT id FROM users WHERE id=?', [to]);
     if (!target) return res.status(400).json({ error: 'Employee not found' });
+    const newTitle = String(title == null ? key.title : title).trim().slice(0, 500);
+    // New date (client 2026-12-21): the future pending days are rebuilt from the
+    // dates the page generated (same frequency, doer's week off); done days stay.
+    if (Array.isArray(req.body.dates) && req.body.dates.length) {
+      const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+      let dates = [...new Set(req.body.dates.map(String).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= today))].sort().slice(0, 400);
+      if (!dates.length) return res.status(400).json({ error: 'Date aaj ya aage ki honi chahiye' });
+      const [hol] = await db.query("SELECT DATE_FORMAT(date,'%Y-%m-%d') AS d FROM holidays WHERE date IN (?)", [dates]);
+      const holSet = new Set(hol.map(h => h.d));
+      dates = dates.filter(d => !holSet.has(d));
+      if (!dates.length) return res.status(400).json({ error: 'Saare din holiday par pad rahe hain' });
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [[tpl]] = await conn.query(`SELECT priority, remarks, assigned_by, frequency FROM checklist_tasks WHERE ${CL_KEY_WHERE} ORDER BY due_date DESC LIMIT 1`, clKeyParams(key));
+        if (!tpl) { await conn.rollback(); return res.status(404).json({ error: 'Checklist not found' }); }
+        await conn.query(`DELETE FROM checklist_tasks WHERE ${CL_KEY_WHERE} AND status<>'completed' AND due_date >= CURDATE()`, clKeyParams(key));
+        const [have] = await conn.query(`SELECT DATE_FORMAT(due_date,'%Y-%m-%d') AS d FROM checklist_tasks WHERE assigned_to=? AND description=? AND COALESCE(title,'')=? AND due_date IN (?)`,
+          [to, desc, newTitle, dates]);
+        const haveSet = new Set(have.map(h => h.d));
+        const fresh = dates.filter(d => !haveSet.has(d));
+        if (fresh.length) await conn.query(`INSERT INTO checklist_tasks (title,description,assigned_to,assigned_by,start_date,due_date,status,priority,remarks,frequency) VALUES ?`,
+          [fresh.map(d => [newTitle, desc, to, tpl.assigned_by || req.session.userId, d, d, 'pending', tpl.priority || 'low', tpl.remarks || '', tpl.frequency || ''])]);
+        await conn.commit();
+        return res.json({ success: true, updated: fresh.length });
+      } catch (e) { await conn.rollback().catch(() => {}); throw e; } finally { conn.release(); }
+    }
     const [r] = await db.query(`UPDATE checklist_tasks SET title=?, description=?, assigned_to=? WHERE ${CL_KEY_WHERE} AND status<>'completed' AND due_date >= CURDATE()`,
-      [String(title == null ? key.title : title).trim().slice(0, 500), desc, to, ...clKeyParams(key)]);
+      [newTitle, desc, to, ...clKeyParams(key)]);
     res.json({ success: true, updated: r.affectedRows });
   } catch (err) { sendServerError(res, err); }
 });
