@@ -2647,10 +2647,11 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
         <div id="vbStats" style="font-size:12.5px;color:var(--gray-600)"></div>
         <button class="btn btn-danger btn-sm" id="vbClearBtn" style="margin-left:auto" onclick="clearVendorBin()">🧹 Clear Bin (vendor ko bheja)</button>
       </div>
-      <div style="font-size:12.5px;color:var(--gray-500);margin-top:4px">Replacement FMS me "Not usable" maal yahan aata hai. Aur item haath se bhi jod sakte hain. Vendor ko bhejne par "Clear Bin" — ya sirf tick kiye item clear karein.</div>
+      <div style="font-size:12.5px;color:var(--gray-500);margin-top:4px">Replacement FMS ka "Not usable" maal aur Complaint FMS (Check In/Out) ke purane/kharab spare yahan aate hain — vendor-wise. Item haath se bhi jod sakte hain. Vendor ko bhejne par "Clear Bin" — ya sirf tick kiye item clear karein.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
         <input id="vbItem" placeholder="Item naam" style="flex:2 1 200px;padding:7px 11px;border:1.5px solid var(--border-base);border-radius:10px;font-size:13px;background:var(--surface-alt);color:var(--gray-900)"/>
         <input id="vbQty" type="number" min="1" value="1" title="Qty" style="width:80px;padding:7px 11px;border:1.5px solid var(--border-base);border-radius:10px;font-size:13px;background:var(--surface-alt);color:var(--gray-900)"/>
+        <input id="vbVendor" list="vbVendorList" placeholder="Vendor (khali = apne aap)" style="flex:1 1 160px;padding:7px 11px;border:1.5px solid var(--border-base);border-radius:10px;font-size:13px;background:var(--surface-alt);color:var(--gray-900)"/><datalist id="vbVendorList"></datalist>
         <input id="vbRemark" placeholder="Remark (optional)" style="flex:1 1 150px;padding:7px 11px;border:1.5px solid var(--border-base);border-radius:10px;font-size:13px;background:var(--surface-alt);color:var(--gray-900)"/>
         <button class="btn btn-primary btn-sm" onclick="addVendorBinItem(this)">+ Add item</button>
       </div>
@@ -3870,11 +3871,11 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
     <input type="hidden" id="editUserId"/>
     <div class="form-row">
       <div class="form-group"><label>Full Name</label><input type="text" id="uName" placeholder="Enter full name"/></div>
-      <div class="form-group"><label>Email <span style="color:var(--gray-400);font-weight:400;font-size:11px">(login)</span></label><input type="email" id="uEmail" placeholder="Enter login email"/></div>
+      <div class="form-group"><label>Email <span style="color:var(--gray-400);font-weight:400;font-size:11px">(login — ya khali chhodo, tab Mobile se login)</span></label><input type="email" id="uEmail" placeholder="Enter login email"/></div>
     </div>
     <div class="form-row">
       <div class="form-group"><label>Notification Email <span style="color:var(--gray-400);font-weight:400;font-size:11px">(real Gmail for task notifications)</span></label><input type="email" id="uNotifEmail" placeholder="real email for notifications"/></div>
-      <div class="form-group"><label>Phone Number</label><input type="tel" id="uPhone" placeholder="Enter phone number"/></div>
+      <div class="form-group"><label>Phone Number <span style="color:var(--gray-400);font-weight:400;font-size:11px">(is number se bhi login hota hai)</span></label><input type="tel" id="uPhone" placeholder="Enter phone number"/></div>
     </div>
     <div class="form-row">
       <div class="form-group"><label>Department</label><input type="text" id="uDepartment" placeholder="e.g. Sales, Production"/></div>
@@ -6266,6 +6267,8 @@ function renderDashTable(tasks, type) {
       actions = `<button class="action-btn done" onclick="openReplQuickAction(${t.id})">Done</button>`;
     } else if (t.type === 'lead') {
       actions = `<button class="action-btn done" onclick="openLeadQuickAction(${t.id})">Done</button>`;
+    } else if (t.type === 'collect' && String(t.id).startsWith('esc:')) {
+      actions = `<button class="action-btn done" onclick="openEscCall('${jsArg(String(t.id).slice(4))}')">📞 Call</button>`;
     } else if (t.type === 'collect') {
       actions = `<button class="action-btn done" onclick="openDdCall('${jsArg(t.id)}')">📞 Call</button>`
         + (window._lastDdMine && window._lastDdMine.canOpen ? ` <button class="action-btn" style="background:var(--color-primary-light);color:var(--color-primary)" onclick="openCollectionDues()">Open</button>` : '');
@@ -7733,7 +7736,7 @@ function renderUsersTable(users) {
       : `<button class="icon-btn ib-success" title="Activate" onclick="activateUser(${u.id})"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg></button>`;
     return `<tr style="${isActive?'':'opacity:.6;background:var(--gray-50)'}">
       <td style="font-weight:600">${esc(u.name)}</td>
-      <td style="color:var(--gray-500)">${esc(u.email)}</td>
+      <td style="color:var(--gray-500)">${/@mobile\.ajanta$/i.test(u.email || '') ? `📱 ${esc(u.phone || '')} <span style="font-size:11px">(mobile login)</span>` : esc(u.email)}</td>
       <td style="color:var(--gray-500)">${esc(u.phone||'—')}</td>
       <td style="color:var(--gray-500)">${esc(u.department||'—')}</td>
       <td><span class="role-badge ${u.role}">${roleLabel(u.role)}</span></td>
@@ -8115,7 +8118,8 @@ function openEditUser(id) {
   document.getElementById('userModalTitle').textContent='Edit User';
   document.getElementById('editUserId').value=u.id;
   document.getElementById('uName').value=u.name||'';
-  document.getElementById('uEmail').value=u.email||'';
+  // Mobile-only user: the placeholder login email stays hidden (client 2026-12-21).
+  document.getElementById('uEmail').value=/@mobile\.ajanta$/i.test(u.email||'')?'':(u.email||'');
   document.getElementById('uNotifEmail').value=u.notification_email||'';
   document.getElementById('uPhone').value=u.phone||'';
   document.getElementById('uDepartment').value=u.department||'';
@@ -8144,7 +8148,8 @@ async function saveUser() {
   const role=document.getElementById('uRole').value;
   const week_off=_getWeekOff();
   const extra_off=_getExtraOff();
-  if (!name||!email) { err.textContent='Name and email required'; err.style.display='block'; return; }
+  if (!name) { err.textContent='Name required'; err.style.display='block'; return; }
+  if (!email && phone.replace(/\D/g,'').length < 10) { err.textContent='Email ya 10 digit Mobile number daalein (mobile se login hoga)'; err.style.display='block'; return; }
   if (!id&&!password) { err.textContent='Password required for new user'; err.style.display='block'; return; }
   const body={name,email,notification_email,role,phone,department,week_off,extra_off,track_km};
   if (password) body.password=password;
@@ -15842,6 +15847,16 @@ const O2D_STEP_DEFS = [
   { n: 9, label: 'Load Goods', doer: 'Niranjan (Warehouse Manager)', tat: '30 min', extraFields: [
       { key: 'loaderName', label: 'Doer Name', type: 'doerSelect' },
       { key: 'deliveryBy', label: 'Delivery By' }
+    ] },
+  // Client 2026-12-21: bilty only for orders that go by transport (out of Jaipur) — the server marks the rest
+  // 'Not Required'; receiving photo is optional.
+  { n: 10, label: 'Bilty Update (Out of Jaipur)', doer: 'Dispatch', tat: '1 day', extraFields: [
+      { key: 'biltyPhoto', label: 'Bilty Photo', type: 'photo', required: true },
+      { key: 'transportName', label: 'Transport ka naam' }
+    ] },
+  { n: 11, label: 'Upload Receiving', doer: 'CRM', tat: '2 days', extraFields: [
+      { key: 'receivingPhoto', label: 'Receiving Photo (optional)', type: 'photo' },
+      { key: 'receivingNote', label: 'Remark (kisne liya / kab mila)' }
     ] }
 ];
 const O2D_DOER_OPTIONS = ['Rizwan', 'Govind'];
@@ -16434,7 +16449,9 @@ let _o2dReportsDrillData = {};
 
 function o2dOrderStatusBadge(o) {
   if (o.cancelled) return `<span class="status-badge" style="background:var(--color-danger-bg);color:var(--color-danger-text)">❌ Cancelled</span>`;
-  if (o.closed) return `<span class="status-badge completed">✅ Dispatched</span>`;
+  if (o.closed) return `<span class="status-badge completed">✅ ${o.dispatched ? 'Delivered' : 'Dispatched'}</span>`;
+  // Load Goods done, bilty / receiving still open (steps 10–11, client 2026-12-21).
+  if (o.dispatched) return `<span class="status-badge" style="background:var(--color-success-bg);color:var(--color-success-text)">🚚 Dispatched · ${esc((O2D_STEP_DEFS.find(d => d.n === o.currentStep + 1) || {}).label || '')} baaki</span>`;
   if (o.onHold) return `<span class="status-badge" style="background:var(--color-warning-bg);color:var(--color-warning-text)">⏸ On Hold</span>`;
   return `<span class="status-badge pending">Step ${o.currentStep + 1}/${O2D_STEP_DEFS.length}</span>`;
 }
@@ -16604,7 +16621,7 @@ function renderO2dReportsBody() {
 
   const orders = o2dData.filter(o => o2dReportsInRange(o.timestamp));
   const cancelled = orders.filter(o => o.cancelled);
-  const dispatched = orders.filter(o => o.closed && !o.cancelled);
+  const dispatched = orders.filter(o => (o.closed || o.dispatched) && !o.cancelled);
   const pendingOrders = orders.filter(o => !o.closed);
   const overdueCount = orders.filter(o => !o.closed && o2dIsOverdue(o.steps[o.currentStep].planned)).length;
 
@@ -16677,7 +16694,7 @@ function renderO2dReportsBody() {
   // field salesman. Sales value counts only the dispatched/billed ones
   // (cancelled CRM orders aren't a real sale, same rule as Total Sales).
   const crmOrders = orders.filter(o => (o.orderBy || '').trim().toUpperCase() === 'CRM');
-  const crmSales = crmOrders.filter(o => o.closed && !o.cancelled).reduce((s, o) => s + o2dReportsBillAmount(o), 0);
+  const crmSales = crmOrders.filter(o => (o.closed || o.dispatched) && !o.cancelled).reduce((s, o) => s + o2dReportsBillAmount(o), 0);
 
   // Outstanding was removed from O2D Reports (client, 2026-10-12) — it lives
   // in Bills Receivable / Dealer Master. "Pending At" step rows drill into
@@ -16891,7 +16908,7 @@ function renderDealerGrid() {
 
 const dealerGridFiltered = () => {
   const q = o2dDealerSearchQ.trim().toLowerCase();
-  return o2dDealers.filter(d => (!q || [d.name, d.city, d.phone, dealerOwnerList(d).map(o => o.name).join(' '), d.details && d.details.area].some(v => String(v || '').toLowerCase().includes(q)))
+  return o2dDealers.filter(d => (!q || [d.name, d.city, d.phone, dealerOwnerList(d).map(o => o.name).join(' '), d.details && d.details.area, d.salesmanName].some(v => String(v || '').toLowerCase().includes(q)))
     && (!o2dDealerOnbFilter || (o2dDealerOnbFilter === 'onb') === !!d.onboarding));
 };
 // CSV of ALL dealers in the current search / filter, not just the page on screen (client 2026-11-05:
@@ -16900,10 +16917,10 @@ function exportDealersCsv() {
   const list = dealerGridFiltered();
   if (!list.length) { showToast('Koi dealer nahi', 'error'); return; }
   const dt = d => d ? fmtDateDMY(String(d).slice(0, 10)) : '';
-  csvDownload([['Dealer', 'Owner', 'Phone', 'Alt Phone', 'City', 'Area', 'Address', 'GST No', 'Tier', 'KYC (of 4)', 'Outstanding', 'Outstanding (all)', 'Credit Limit', 'Credit Days',
+  csvDownload([['Dealer', 'Owner', 'Sales person', 'Phone', 'Alt Phone', 'City', 'Area', 'Address', 'GST No', 'Tier', 'KYC (of 4)', 'Outstanding', 'Outstanding (all)', 'Credit Limit', 'Credit Days',
       'Rating', 'Payments', 'Late', 'Avg late days', 'Last Order', 'Last Order Qty', 'Last Order Amount', 'Birthday', 'Anniversary', 'Onboarding form', 'Location'],
     ...list.map(d => { const x = d.details || {}, r = d.rating || {}, lo = d.lastOrder;
-      return [d.name, x.ownerName, d.phone, x.altPhone, d.city, x.area, x.address, x.gstNo, d.creditTier ? d.creditTier.tier : '', d.kycCount,
+      return [d.name, x.ownerName, d.salesmanName || '', d.phone, x.altPhone, d.city, x.area, x.address, x.gstNo, d.creditTier ? d.creditTier.tier : '', d.kycCount,
         d.outstanding, d.outstandingAll, d.creditLimit, d.creditDays, r.total ? r.label : '', r.total || '', r.total ? r.late : '', r.total ? r.avgLateDays : '',
         lo ? dt((lo.timestamp || '').split(' ')[0]) : '', lo ? lo.qty : '', lo ? lo.amount : '', dt(x.dob), dt(x.anniversary), d.onboarding ? 'Haan' : '',
         d.locationLat ? `${d.locationLat},${d.locationLng}` : '']; })],
@@ -16964,6 +16981,7 @@ function dealerRowHtml(d) {
     <td>
       <div style="font-weight:600">${esc(d.name)}${d.onboarding ? ` <a href="#" onclick="openOnboardDetail(${d.onboarding.id});return false" title="Onboarding form ki detail — photos, firm, GST" style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:8px;background:var(--color-success-bg);color:var(--color-success-text);text-decoration:none;white-space:nowrap">🏪 ${esc(d.onboarding.code)}</a>` : ''}</div>
       <div style="font-size:11px;color:var(--gray-500)">${esc([dealerOwnerList(d).map(o => o.name).filter(Boolean).join(', '), d.city, d.phone].filter(Boolean).join(' · ') || '—')}${d.details && d.details.dob ? ` · 🎂 ${esc(fmtDateDMY(d.details.dob).slice(0, 5))}` : ''}</div>
+      ${d.salesmanName ? `<div style="font-size:11px;color:var(--color-primary);font-weight:600">👤 ${esc(d.salesmanName)}</div>` : ''}
     </td>
     <td>${tierCellHtml}</td>
     <td><span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;background:${kycBg};color:${kycColor};white-space:nowrap">${d.kycCount}/4</span></td>
@@ -17112,6 +17130,7 @@ function openDealerDetailsModal(name) {
       ${inp('city', 'City', d.city)}
       ${inp('area', 'Area / Market', x.area)}
       ${inp('gst', 'GST No', x.gstNo, 'maxlength="15" oninput="this.value=this.value.toUpperCase()"')}
+      <div>${L('Sales person (is party ka)')}<select id="dd_salesman" style="${CHQ_INPUT}"><option value="${d.salesmanId || ''}">${esc(d.salesmanName || '-- Select --')}</option></select></div>
     </div>
     ${L('Pura address')}<textarea id="dd_address" rows="2" style="${CHQ_INPUT};resize:vertical">${esc(x.address || '')}</textarea>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -17123,8 +17142,19 @@ function openDealerDetailsModal(name) {
     ${canEdit ? '<button class="btn btn-primary" id="ddSaveBtn" style="width:100%;justify-content:center;padding:12px" onclick="submitDealerDetails()">Save</button>' : ''}`;
   const owners = (x.owners && x.owners.length) ? x.owners : [{}];
   owners.forEach(o => ddAddOwner(o));
-  if (!canEdit) document.querySelectorAll('#ddBody input, #ddBody textarea, #ddBody button:not(#ddOnbBtn)').forEach(el => { el.disabled = true; });
+  if (!canEdit) document.querySelectorAll('#ddBody input, #ddBody textarea, #ddBody select, #ddBody button:not(#ddOnbBtn)').forEach(el => { el.disabled = true; });
+  else ddFillSalesman(d.salesmanId);
   document.getElementById('dealerDetailsModal').classList.add('open');
+}
+// Salesman list for a dealer (client 2026-12-21) — Sales department first, then everyone else.
+async function ddFillSalesman(cur) {
+  const users = await api('/api/users/roster');
+  const sel = document.getElementById('dd_salesman');
+  if (!sel || !Array.isArray(users)) return;
+  const act = users.filter(u => u.is_active && u.role !== 'vendor');
+  const isSales = u => /sale|market/i.test(u.department || '');
+  const opt = u => `<option value="${u.id}" ${Number(u.id) === Number(cur) ? 'selected' : ''}>${esc(u.name)}</option>`;
+  sel.innerHTML = '<option value="">-- Koi nahi --</option>' + `<optgroup label="Sales">${act.filter(isSales).map(opt).join('')}</optgroup><optgroup label="Others">${act.filter(u => !isSales(u)).map(opt).join('')}</optgroup>`;
 }
 // Several owners per dealer — name, relation, DOB, anniversary each (client video 2026-11-19).
 const DD_OWNER_RELATIONS = ['Malik', 'Papa', 'Beta', 'Bhai', 'Partner', 'Patni', 'Manager'];
@@ -17181,7 +17211,7 @@ async function submitDealerDetails() {
   const owners = ddReadOwners('ddOwners');
   if (owners.some(o => !o.name && (o.relation || o.dob || o.anniversary))) { err.textContent = 'Har malik ka naam likhein'; err.style.display = 'block'; return; }
   const body = { owners: owners.filter(o => o.name), phone: v('phone'), altPhone: v('alt'), city: v('city'), area: v('area'),
-    gstNo: v('gst'), address: v('address'), notes: v('notes'), locationLat: loc ? loc.dataset.lat : null, locationLng: loc ? loc.dataset.lng : null };
+    gstNo: v('gst'), address: v('address'), notes: v('notes'), locationLat: loc ? loc.dataset.lat : null, locationLng: loc ? loc.dataset.lng : null, salesmanId: v('salesman') };
   const btn = document.getElementById('ddSaveBtn'); btn.disabled = true; btn.textContent = '⏳ Saving…';
   const newName = v('name');
   if (newName && newName !== _ddDealer) {
@@ -19596,6 +19626,9 @@ async function advanceO2dStep(orderNo, step) {
     o.steps[stepIdx].actual = allDone ? `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}` : '';
     o.steps[stepIdx].status = allDone ? (body.status || 'Yes') : '';
     stepDef.extraFields.forEach(f => { o.steps[stepIdx][f.key] = body[f.key] || ''; });
+    // Load Goods done on an order that does not go by transport → no bilty step (server reads it the same way).
+    const s10 = o.steps.find(s => s.n === 10);
+    if (step === 9 && allDone && s10 && !s10.status && !o.outstation) { s10.status = 'Not Required'; (o.products || []).forEach(p => { if (p.currentStep === 9) p.currentStep = 10; }); }
     let currentStep = 0, cancelled = false, cancelledStepLabel = '';
     for (const s of o.steps) {
       if (s.status === 'No') { cancelled = true; cancelledStepLabel = s.label; break; }
@@ -19605,6 +19638,7 @@ async function advanceO2dStep(orderNo, step) {
     o.cancelled = cancelled;
     o.cancelledStepLabel = cancelledStepLabel;
     o.closed = cancelled || currentStep === o.steps.length;
+    o.dispatched = !cancelled && currentStep >= 9;
   }
   showToast('✅ Step recorded!');
   if (res.whatsappSent) showToast('📲 WhatsApp bill alert sent to the dealer');
@@ -22334,7 +22368,7 @@ function colEditTerm(keys, cur) {
 function colPay(party) {
   const canChq = ME.role === 'admin' || MY_PAGES.has('cheque-fms');
   vrlModal('colPayModal', `${scotModalHead('colPayModal', '💰 Payment aaya')}
-    <div style="font-size:13px;margin-bottom:10px"><b>${esc(party)}</b> — kaise aaya? Collection FMS me jayega, party ka outstanding turant kam hoga.</div>
+    <div style="font-size:13px;margin-bottom:10px"><b>${esc(party)}</b> — kaise aaya? Collection FMS me jayega. Cash / Online se outstanding turant kam hota hai; <b>cheque se nahi</b> — wo sirf "🧾 Cheque aaya" dikhta hai, outstanding Tally me receipt aane par kam hoga.</div>
     <div style="display:grid;gap:8px">
       <button class="btn btn-green" style="justify-content:center;padding:12px" onclick="closeModal('colPayModal');openCashReceiptModal('Cash','${jsArg(party)}')">💵 Cash</button>
       <button class="btn btn-primary" style="justify-content:center;padding:12px" onclick="closeModal('colPayModal');openCashReceiptModal('Online','${jsArg(party)}')">🏦 Online (NEFT / UPI)</button>
@@ -22473,12 +22507,12 @@ function renderCollection() {
   // app receipts (not yet in Tally) were taken off.
   const partyAmt = g => {
     const bill = g.bills.reduce((a, b) => a + (Number(b.billAmount) || b.amount), 0);
-    const pays = (colData.payments || []).filter(p => !p.inTally && p.party.trim().toLowerCase() === g.party.trim().toLowerCase());
+    const pays = (colData.payments || []).filter(p => !p.inTally && !/cheque/i.test(p.mode || '') && p.party.trim().toLowerCase() === g.party.trim().toLowerCase());
     const paid = pays.reduce((a, p) => a + p.amount, 0);
     return `${inr(g.total)}${Math.round(bill) !== Math.round(g.total) ? `<div style="font-size:10.5px;color:var(--gray-500);font-weight:400">bill ${inr(bill)}</div>` : ''}`
       + (paid ? `<div style="font-size:10.5px;color:var(--color-success-text);font-weight:600" title="${esc(pays.map(p => `${p.mode} ${inr(p.amount)} — ${p.by || ''} ${fmtDateDMY(p.paidOn)}`).join(', '))}">−${inr(paid)} app me jama (${esc(pays.map(p => `${p.by || ''} ${fmtDateDMY(p.paidOn).slice(0, 5)}`).join(', '))})</div>` : '');
   };
-  const partyCell = b => `<a href="#" onclick="openColParty('${o2dJsEsc(b.party)}');return false" style="font-weight:700">${esc(b.party)}</a>${b.owner || b.salesman ? `<div style="font-size:11px;color:var(--gray-500)">${esc([b.owner, b.salesman ? '👤 ' + b.salesman : ''].filter(Boolean).join(' · '))}</div>` : ''}`;
+  const partyCell = b => `<a href="#" onclick="openColParty('${o2dJsEsc(b.party)}');return false" style="font-weight:700">${esc(b.party)}</a>${b.owner || b.salesman ? `<div style="font-size:11px;color:var(--gray-500)">${esc([b.owner, b.salesman ? '👤 ' + b.salesman : ''].filter(Boolean).join(' · '))}</div>` : ''}${colChqChip(b.party)}`;
   // Wrong number → ✏️ right next to it (client list 10-26 #13); saved to Dealer Master too.
   const tel = b => b.phone ? `<span style="white-space:nowrap"><a href="tel:${esc(b.phone)}" style="font-weight:700">📞 ${esc(b.phone)}</a> <a href="#" title="Number galat hai? Badlo" onclick="colSetPhone('${o2dJsEsc(b.party)}');return false" style="text-decoration:none">✏️</a></span>` : `<button class="btn btn-sm btn-outline" style="color:var(--color-danger)" onclick="colSetPhone('${o2dJsEsc(b.party)}')">➕ Phone daalo</button>`;
   if (colTab === 'age') {
@@ -22549,6 +22583,22 @@ let colPartyQ = '';
 const COL_CHQ_STAGE = { details: ['Details baaki', 'var(--color-warning-text)'], deposit: ['Deposit baaki', 'var(--color-warning-text)'],
   clearance: ['Pass / Bounce baaki', 'var(--color-warning-text)'], cleared: ['✓ Pass', 'var(--color-success-text)'],
   bounced: ['⚠️ Bounce', 'var(--color-danger)'], recovered: ['Bounce → recovered', 'var(--color-success-text)'], written_off: ['Bounce → written off', 'var(--color-danger)'] };
+// "🧾 Cheque aaya" next to a party (client 2026-12-21: cheque does NOT lower the outstanding — that happens only
+// when the receipt is in Tally — but the follow-up should see a cheque has come). Cheques of the last 60 days
+// that are not bounced / cancelled.
+const colChqKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function colPartyCheques(party) {
+  if (!colData || !Array.isArray(colData.cheques)) return [];
+  const k = colChqKey(party);
+  return colData.cheques.filter(c => colChqKey(c.party) === k && !['bounced', 'written_off', 'cancelled'].includes(c.stage));
+}
+function colChqChip(party) {
+  const list = colPartyCheques(party);
+  if (!list.length) return '';
+  const amt = list.reduce((a, c) => a + (Number(c.amount) || 0), 0);
+  const tip = list.map(c => `${c.code} · ${(COL_CHQ_STAGE[c.stage] || [c.stage])[0]}${c.chequeDate ? ' · date ' + fmtDateDMY(c.chequeDate) : ''}`).join('\n');
+  return `<div title="${esc(tip + '\nOutstanding Tally me receipt aane par hi kam hoga')}" style="display:inline-block;margin-top:2px;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:8px;background:var(--color-primary-light);color:var(--color-primary);white-space:nowrap">🧾 Cheque aaya${amt ? ' ' + inr(amt) : ''}${list.length > 1 ? ` (${list.length})` : ''} — ${esc((COL_CHQ_STAGE[list[0].stage] || [list[0].stage])[0])}</div>`;
+}
 function colPaidRows() {
   if (!colData) return [];
   const q = colF.q.trim().toLowerCase();
@@ -22600,7 +22650,7 @@ function colRenderPartyRows() {
   const q = colPartyQ.trim().toLowerCase();
   const list = colParties().filter(p => !q || p.party.toLowerCase().includes(q) || (p.owner || '').toLowerCase().includes(q));
   document.getElementById('colPartyRows').innerHTML = list.length ? `<div class="table-wrap"><table style="font-size:12.5px"><thead><tr><th>Party</th><th style="text-align:right">Outstanding</th><th>Bills</th><th>Sabse purana</th><th>Phone</th></tr></thead><tbody>
-    ${list.map(p => `<tr style="cursor:pointer" onclick="openColParty('${o2dJsEsc(p.party)}')"><td style="font-weight:700">${esc(p.party)}${p.owner ? `<div style="font-size:11px;color:var(--gray-500);font-weight:400">${esc(p.owner)}</div>` : ''}</td>
+    ${list.map(p => `<tr style="cursor:pointer" onclick="openColParty('${o2dJsEsc(p.party)}')"><td style="font-weight:700">${esc(p.party)}${p.owner ? `<div style="font-size:11px;color:var(--gray-500);font-weight:400">${esc(p.owner)}</div>` : ''}${colChqChip(p.party)}</td>
       <td style="text-align:right;font-weight:800">${inr(p.outstanding)}${p.appPaid ? `<div style="font-size:10.5px;color:var(--color-success-text);font-weight:600">−${inr(p.appPaid)} yahan entry</div>` : ''}</td>
       <td>${p.bills.length}</td><td><b style="color:${p.maxDays >= 30 ? 'var(--color-danger)' : p.maxDays >= 15 ? 'var(--color-warning-text)' : 'var(--gray-700)'}">${p.maxDays} din</b></td>
       <td onclick="event.stopPropagation()" style="white-space:nowrap">${p.phone ? `<a href="tel:${esc(p.phone)}">📞 ${esc(p.phone)}</a> <a href="#" title="Number galat hai? Badlo" onclick="colSetPhone('${o2dJsEsc(p.party)}');return false" style="text-decoration:none">✏️</a>` : `<button class="btn btn-sm btn-outline" style="color:var(--color-danger)" onclick="colSetPhone('${o2dJsEsc(p.party)}')">➕ Phone daalo</button>`}
@@ -22621,6 +22671,11 @@ function openColParty(party) {
         <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:4px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" onclick="colSetPhone('${o2dJsEsc(p.party)}')">✏️ Phone</button>
           <button class="btn btn-sm btn-green" onclick="colOpenStatement('${o2dJsEsc(p.party)}')">📒 Statement (PDF / WhatsApp)</button>
           <button class="btn btn-sm btn-primary" onclick="closeModal('colPartyModal');colPay('${o2dJsEsc(p.party)}')">💰 Payment (Collection FMS)</button></div></div></div>
+    ${colPartyCheques(p.party).length ? `<div style="font-size:12px;font-weight:700;margin-bottom:4px">🧾 Cheque aaye (outstanding Tally me receipt aane par kam hoga)</div>
+    <div class="table-wrap" style="margin-bottom:12px"><table style="font-size:12px"><thead><tr><th>Cheque</th><th>Date</th><th style="text-align:right">Amount</th><th>Status</th></tr></thead><tbody>
+      ${colPartyCheques(p.party).map(c => `<tr><td><b>${esc(c.code)}</b>${c.chequeNo ? `<div style="font-size:11px;color:var(--gray-500)">No. ${esc(c.chequeNo)}${c.bank ? ' · ' + esc(c.bank) : ''}</div>` : ''}</td><td>${esc(fmtDateDMY(c.chequeDate || String(c.createdAt || '').slice(0, 10)))}</td>
+        <td style="text-align:right;font-weight:700">${c.amount != null ? inr(c.amount) : '—'}</td><td><b style="color:${(COL_CHQ_STAGE[c.stage] || [, 'var(--gray-600)'])[1]}">${esc((COL_CHQ_STAGE[c.stage] || [c.stage])[0])}</b></td></tr>`).join('')}
+    </tbody></table></div>` : ''}
     <div style="font-size:12px;font-weight:700;margin-bottom:4px">Baaki bill</div>
     <div class="table-wrap" style="margin-bottom:12px"><table style="font-size:12px"><thead><tr><th>Bill</th><th>Bill date (din)</th><th style="text-align:right">Baaki</th></tr></thead><tbody>
       ${p.bills.slice().sort((a, b) => b.days - a.days).map(b => `<tr><td>${esc(b.billRef)}</td><td>${esc(fmtDateDMY(b.billDate))} (${b.days} din)</td><td style="text-align:right;font-weight:700">${inr(b.amount)}${Math.round(b.billAmount) !== Math.round(b.amount) ? `<div style="font-size:10.5px;color:var(--gray-500);font-weight:400">bill ${inr(b.billAmount)}</div>` : ''}</td></tr>`).join('')}
@@ -22640,7 +22695,7 @@ function openColParty(party) {
         <td>${x.inTally ? '<span class="status-badge" style="background:var(--color-success-bg);color:var(--color-success-text)">✓ Tally me aa gaya</span>' : '<span class="status-badge" style="background:var(--color-warning-bg);color:var(--color-warning-text)">Tally me aana baaki</span>'}</td>
         <td>${x.inTally ? '' : `<button class="btn btn-sm btn-outline" title="Hatao" onclick="deleteColPayment(${Number(x.id)},'${o2dJsEsc(p.party)}',this)">🗑</button>`}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
-    <div style="font-size:11px;color:var(--gray-500);margin-top:8px">Yahan daali payment outstanding se turant kat jaati hai. Jab Tally me wahi receipt (same amount) aa jaati hai, to Tally ka figure use hota hai — double minus nahi hota.</div>`, 560);
+    <div style="font-size:11px;color:var(--gray-500);margin-top:8px">Yahan daali payment (cheque chhod ke) outstanding se turant kat jaati hai. Jab Tally me wahi receipt (same amount) aa jaati hai, to Tally ka figure use hota hai — double minus nahi hota. <b>Cheque</b> se outstanding kam nahi hota — Tally me receipt aane par hi.</div>`, 560);
 }
 async function saveColPayment(party, btn) {
   const amount = document.getElementById('colPayAmt').value;
@@ -22849,7 +22904,53 @@ function buildDdDashboardTasks() {
     return { id: x.orderNo, type: 'collect', status: 'pending', title: x.orderNo, description,
       assignedToName: x.responsible || '—', assignedByName: 'Payment Follow-up', assignedToDept: 'Sales',
       start_date: x.deliveredOn, planned: x.dueDate, plannedLate: late };
+  }).concat(buildEscDashboardTasks());
+}
+// 30 / 45 / 60 din purane bill — party-wise task: salesman → Priyanka → Ajay (client 2026-12-21).
+const ESC_LEVEL_LABEL = { 30: '30+ din', 45: '45+ din — Priyanka', 60: '60+ din — Ajay sir' };
+function buildEscDashboardTasks() {
+  const d = window._lastDdMine;
+  if (!d || !Array.isArray(d.esc)) return [];
+  const today = o2dReportsFmtDate(new Date());
+  return d.esc.map(x => {
+    const old = x.bills.slice(0, 3).map(b => `${esc(b.billRef)} (${b.days} din, ${inr(b.amount)})`).join(', ') + (x.bills.length > 3 ? ` +${x.bills.length - 3}` : '');
+    const description = `
+      <div style="font-weight:700;color:var(--gray-800);font-size:13px">⏰ Payment overdue — ${inr(x.amount)}</div>
+      <div style="font-size:12px;color:var(--gray-600);margin-top:1px">${esc(x.party)}${x.salesman ? ' · 👤 ' + esc(x.salesman) : ''}${x.phone ? ` · <a href="tel:${esc(x.phone)}" onclick="event.stopPropagation()">📞 ${esc(x.phone)}</a>` : ''}</div>
+      <div style="font-size:11.5px;color:var(--gray-500)">${old}${x.callOutcome ? ' · Pichhli call: ' + esc(x.callOutcome) : ''}</div>
+      ${fmsFieldRow('SABSE PURANA', `${x.maxDays} din — ${esc(ESC_LEVEL_LABEL[x.level] || '')}`, 'color:var(--color-danger);font-weight:700')}`;
+    return { id: 'esc:' + x.key, type: 'collect', status: 'pending', title: x.party, description,
+      assignedToName: x.assignee || ME.name, assignedByName: 'Payment Follow-up', assignedToDept: 'Sales',
+      start_date: today, planned: x.nextDate || today, plannedLate: x.maxDays >= 30 };
   });
+}
+const ESC_OUTCOMES = ['Payment ka promise kiya', 'Payment bhej diya (check karna hai)', 'Cheque diya / dega', 'Phone nahi uthaya', 'Baad me call karna hai', 'Dispute / issue hai'];
+function openEscCall(key) {
+  const x = ((window._lastDdMine && window._lastDdMine.esc) || []).find(e => e.key === key);
+  if (!x) return;
+  const d3 = new Date(Date.now() + 3 * 86400000), dMax = new Date(Date.now() + 30 * 86400000), dMin = new Date(Date.now() + 86400000);
+  vrlModal('escCallModal', `${scotModalHead('escCallModal', '⏰ Overdue payment — call')}
+    <div style="font-weight:700">${esc(x.party)}</div>
+    <div style="font-size:12.5px;color:var(--gray-600);margin-bottom:8px">${inr(x.amount)} baaki · sabse purana bill ${x.maxDays} din${x.phone ? ` · <a href="tel:${esc(x.phone)}">📞 ${esc(x.phone)}</a>` : ''}</div>
+    <div class="table-wrap" style="margin-bottom:10px"><table style="font-size:12px"><thead><tr><th>Bill</th><th>Date (din)</th><th style="text-align:right">Baaki</th></tr></thead><tbody>
+      ${x.bills.map(b => `<tr><td>${esc(b.billRef)}</td><td>${esc(fmtDateDMY(b.billDate))} (${b.days})</td><td style="text-align:right;font-weight:700">${inr(b.amount)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <label style="font-size:12px;font-weight:600">Kya hua? *</label><select id="escOutcome" style="${VRL_IN};margin-bottom:8px">${ESC_OUTCOMES.map(o => `<option${o === x.callOutcome ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:600">Remark</label><input id="escRemark" placeholder="e.g. 25 tareekh tak payment karega" style="${VRL_IN};margin-bottom:8px"/>
+    <label style="font-size:12px;font-weight:600">Agli follow-up date *</label><input id="escNext" type="date" value="${o2dReportsFmtDate(d3)}" min="${o2dReportsFmtDate(dMin)}" max="${o2dReportsFmtDate(dMax)}" style="${VRL_IN};margin-bottom:6px"/>
+    <div style="font-size:11.5px;color:var(--gray-500);margin-bottom:10px">Payment Tally me aane tak ye task us date ko phir aayega. 45 din par Priyanka ji aur 60 din par Ajay sir ke paas jaata hai.</div>
+    <button class="btn btn-green" style="width:100%;justify-content:center" onclick="saveEscCall('${jsArg(key)}',this)">✓ Save</button>`, 480);
+}
+async function saveEscCall(key, btn) {
+  const restore = btnLoading(btn, 'Saving…');
+  const r = await api(`/api/collection-esc/${encodeURIComponent(key)}/call`, 'POST', { outcome: document.getElementById('escOutcome').value,
+    remark: document.getElementById('escRemark').value.trim(), nextDate: document.getElementById('escNext').value });
+  restore();
+  if (r.error) { showToast(r.error, 'error'); return; }
+  closeModal('escCallModal');
+  showToast('✅ Call save — follow-up date par phir dikhega');
+  if (window._lastDdMine && window._lastDdMine.esc) window._lastDdMine.esc = window._lastDdMine.esc.filter(e => e.key !== key);
+  refreshDashboardDdLocally();
 }
 function refreshDashboardDdLocally() {
   if (!window._lastDashTasks || !document.getElementById('page-dashboard').classList.contains('active')) return;
@@ -28239,18 +28340,30 @@ async function loadVendorBin() {
   const card = 'background:var(--surface);border:1px solid var(--gray-200);border-radius:14px;overflow:hidden';
   const th = 'padding:8px 10px;font-size:11px;font-weight:800;text-transform:uppercase;color:var(--gray-500);background:var(--gray-50);text-align:left;white-space:nowrap';
   const td = 'padding:8px 10px;border-top:1px solid var(--gray-100);font-size:13px;vertical-align:top';
-  const from = x => x.source === 'repl' ? `♻️ ${esc(x.ref_code || '')}${x.party ? ` · ${esc(x.party)}` : ''}` : '✍️ Haath se';
+  const from = x => x.source === 'repl' ? `♻️ ${esc(x.ref_code || '')}${x.party ? ` · ${esc(x.party)}` : ''}`
+    : x.source === 'sfms' ? `🛠️ Complaint ${esc(x.ref_code || '')}${x.party ? ` · ${esc(x.party)}` : ''}` : '✍️ Haath se';
+  const vendors = r.vendors || [];
+  document.getElementById('vbVendorList').innerHTML = vendors.map(v => `<option value="${esc(v)}"></option>`).join('');
+  const vSel = x => `<select onchange="setVendorBinVendor(${x.id},this.value)" style="max-width:190px;padding:4px 6px;border:1.5px solid ${x.vendor ? 'var(--border-base)' : 'var(--color-warning-text)'};border-radius:8px;font-size:12.5px;background:var(--surface-alt);color:var(--gray-900)">
+      <option value="">${x.vendor ? '— hatao —' : '⚠️ Vendor chunein'}</option>${vendors.map(v => `<option value="${esc(v)}"${v === x.vendor ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+  // Vendor-wise groups (unknown vendor last) — one parcel per vendor when sending back.
+  const groups = {};
+  for (const x of r.open) { const k = x.vendor || ''; (groups[k] = groups[k] || []).push(x); }
+  const gKeys = Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
   document.getElementById('vbOpen').innerHTML = r.open.length ? `<div style="${card}"><table style="width:100%;border-collapse:collapse">
       <thead><tr><th style="${th};width:30px"><input type="checkbox" onchange="document.querySelectorAll('.vb-pick').forEach(c=>c.checked=this.checked)" title="Sab chuno"/></th>
-        <th style="${th}">Item</th><th style="${th}">Qty</th><th style="${th}">Kahan se</th><th style="${th}">Kab / Kisne</th></tr></thead>
-      <tbody>${r.open.map(x => `<tr><td style="${td}"><input type="checkbox" class="vb-pick" value="${x.id}"/></td>
+        <th style="${th}">Item</th><th style="${th}">Qty</th><th style="${th}">Vendor</th><th style="${th}">Kahan se</th><th style="${th}">Kab / Kisne</th></tr></thead>
+      <tbody>${gKeys.map(k => `<tr><td colspan="6" style="padding:8px 10px;background:var(--gray-50);border-top:1px solid var(--gray-200);font-size:13px;font-weight:900;color:${k ? 'var(--gray-900)' : 'var(--color-warning-text)'}">
+          <label style="cursor:pointer"><input type="checkbox" onchange="document.querySelectorAll('.vb-pick[data-v=&quot;${esc(encodeURIComponent(k))}&quot;]').forEach(c=>c.checked=this.checked)" title="Is vendor ke sab chuno"/>
+          🏭 ${k ? esc(k) : 'Vendor pata nahi — chunein'}</label> <span style="font-weight:600;color:var(--gray-500)">· ${groups[k].length} item · ${groups[k].reduce((a, x) => a + Number(x.qty || 0), 0)} pcs</span></td></tr>
+        ${groups[k].map(x => `<tr><td style="${td}"><input type="checkbox" class="vb-pick" data-v="${esc(encodeURIComponent(k))}" value="${x.id}"/></td>
         <td style="${td};font-weight:600;color:var(--gray-900)">${esc(x.item)}${x.remark ? `<div style="font-size:12px;color:var(--gray-500);font-weight:400">${esc(x.remark)}</div>` : ''}</td>
-        <td style="${td};font-weight:800">${Number(x.qty)}</td><td style="${td}">${from(x)}</td>
-        <td style="${td};white-space:nowrap;color:var(--gray-600)">${fmtDateDMY(x.added_at.slice(0, 10))} ${x.added_at.slice(11, 16)}<div style="font-size:12px">${esc(x.added_by_name || '')}</div></td></tr>`).join('')}</tbody></table></div>`
+        <td style="${td};font-weight:800">${Number(x.qty)}</td><td style="${td}">${vSel(x)}</td><td style="${td}">${from(x)}</td>
+        <td style="${td};white-space:nowrap;color:var(--gray-600)">${fmtDateDMY(x.added_at.slice(0, 10))} ${x.added_at.slice(11, 16)}<div style="font-size:12px">${esc(x.added_by_name || '')}</div></td></tr>`).join('')}`).join('')}</tbody></table></div>`
     : '<div class="empty">Bin khali hai 🎉</div>';
   document.getElementById('vbCleared').innerHTML = r.cleared.length ? `<div style="font-size:14px;font-weight:900;color:var(--gray-900);margin-bottom:6px">✅ Vendor ko bheja (90 din)</div>
-    <div style="${card}"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">Item</th><th style="${th}">Qty</th><th style="${th}">Kahan se</th><th style="${th}">Clear kiya</th></tr></thead>
-    <tbody>${r.cleared.map(x => `<tr><td style="${td}">${esc(x.item)}</td><td style="${td}">${Number(x.qty)}</td><td style="${td}">${from(x)}</td>
+    <div style="${card}"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">Item</th><th style="${th}">Qty</th><th style="${th}">Vendor</th><th style="${th}">Kahan se</th><th style="${th}">Clear kiya</th></tr></thead>
+    <tbody>${r.cleared.map(x => `<tr><td style="${td}">${esc(x.item)}</td><td style="${td}">${Number(x.qty)}</td><td style="${td}">${esc(x.vendor || '—')}</td><td style="${td}">${from(x)}</td>
       <td style="${td};color:var(--gray-600)">${fmtDateDMY(x.cleared_at.slice(0, 10))} · ${esc(x.cleared_by_name || '')}${x.clear_note ? `<div style="font-size:12px">${esc(x.clear_note)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
 }
 async function addVendorBinItem(btn) {
@@ -28258,11 +28371,17 @@ async function addVendorBinItem(btn) {
   if (!item) { showToast('Item naam likhein', 'error'); return; }
   if (!(Number(qty) > 0)) { showToast('Qty 1 ya zyada', 'error'); return; }
   btn.disabled = true;
-  const r = await api('/api/vendor-bin', 'POST', { item, qty, remark: document.getElementById('vbRemark').value.trim() });
+  const r = await api('/api/vendor-bin', 'POST', { item, qty, vendor: document.getElementById('vbVendor').value.trim(), remark: document.getElementById('vbRemark').value.trim() });
   btn.disabled = false;
   if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
-  document.getElementById('vbItem').value = ''; document.getElementById('vbQty').value = '1'; document.getElementById('vbRemark').value = '';
+  document.getElementById('vbItem').value = ''; document.getElementById('vbQty').value = '1'; document.getElementById('vbRemark').value = ''; document.getElementById('vbVendor').value = '';
   showToast('✅ Bin me joda');
+  loadVendorBin();
+}
+async function setVendorBinVendor(id, vendor) {
+  const r = await api(`/api/vendor-bin/${id}/vendor`, 'PUT', { vendor });
+  if (!r || r.error) { showToast((r && r.error) || 'Save nahi hua', 'error'); return; }
+  showToast(vendor ? `🏭 Vendor: ${vendor}` : 'Vendor hataya');
   loadVendorBin();
 }
 async function clearVendorBin() {
@@ -28742,14 +28861,34 @@ function fmsFlowsReady() {
   if (window.FMS_FLOWS) return Promise.resolve(window.FMS_FLOWS);
   return new Promise((resolve, reject) => {
     const sc = document.createElement('script');
-    sc.src = '/fms-flows.js?v=4';
+    sc.src = '/fms-flows.js?v=5';
     sc.onload = () => resolve(window.FMS_FLOWS || []);
     sc.onerror = () => reject(new Error('Workflow load nahi hua — internet / refresh'));
     document.head.appendChild(sc);
   });
 }
 function loadFmsFlows() {
-  fmsFlowsReady().then(renderFmsFlows).catch(e => { document.getElementById('fmsFlowWrap').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  fmsFlowsReady().then(async () => { await fmsLiveLoad(true); renderFmsFlows(); }).catch(e => { document.getElementById('fmsFlowWrap').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+}
+// Live doers (Step Doers) + TAT per step (client list 2026-12-21 #9) — fetched when the page / popup opens.
+let _fmsLive = null, _fmsLiveAt = 0;
+async function fmsLiveLoad(force) {
+  if (!force && _fmsLive && Date.now() - _fmsLiveAt < 5 * 60 * 1000) return _fmsLive;
+  const r = await api('/api/fms-flows/live');
+  if (r && !r.error) { _fmsLive = r; _fmsLiveAt = Date.now(); }
+  return _fmsLive;
+}
+// Match a written step to the FMS's live step by name: exact → starts with → contains.
+function fmsLiveStep(flowKey, st) {
+  const list = _fmsLive && _fmsLive[flowKey];
+  if (!list) return null;
+  const k = v => String(v || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]/g, '');
+  const want = k(st.name);
+  if (!want) return null;
+  return list.find(x => k(x.label) === want) || list.find(x => k(x.label).startsWith(want) || want.startsWith(k(x.label)))
+    || list.find(x => k(x.label).includes(want) || want.includes(k(x.label)))
+    // Same number of steps (e.g. Service FMS) → same position.
+    || ((window.FMS_FLOWS || []).find(f => f.key === flowKey) || { steps: [] }).steps.length === list.length && list[st.no - 1] || null;
 }
 // One FMS flow as HTML — used by the FMS Workflows page and the 🧭 Workflow popup on each FMS page.
 function fmsFlowBodyHtml(f) {
@@ -28763,11 +28902,16 @@ function fmsFlowBodyHtml(f) {
       <div style="font-size:13.5px;font-weight:700;color:var(--gray-900);margin-top:3px">👤 ${esc(f.start.who)}</div>
       ${head('ZAROORI')}${list(f.start.fill, '✔️')}
       ${f.start.notes ? head('CHECKS / NOTE') + list(f.start.notes, '•') : ''}</div>`;
+  const liveDoer = st => { const lv = fmsLiveStep(f.key, st); if (!lv) return '👤 ' + esc(st.doer);
+    return lv.doers.length ? `👤 ${esc(lv.doers.join(', '))} <span style="font-weight:600;color:var(--color-success-text)" title="Step Doers se — abhi yahi doer hain">● live</span>`
+      : `👤 ${esc(st.doer)} <span style="font-weight:600;color:var(--gray-500)" title="Step Doers me koi naam set nahi">(doer set nahi)</span>`; };
+  const liveTat = st => { const lv = fmsLiveStep(f.key, st); return lv && lv.tat && lv.tat !== '—' ? `⏱ ${esc(lv.tat)}${st.due && k2(st.due) !== k2(lv.tat) ? ` <span style="font-weight:500;color:var(--gray-500)">(${esc(st.due)})</span>` : ''}` : '⏱ ' + esc(st.due); };
+  const k2 = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const steps = f.steps.map(st => `${arrow}<div style="${card};display:flex;gap:12px">
       <div style="flex:none;width:30px;height:30px;border-radius:50%;background:var(--color-primary);color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;font-size:13px">${st.no}</div>
       <div style="flex:1;min-width:0">
         <div style="font-size:15px;font-weight:900;color:var(--gray-900)">${esc(st.name)}</div>
-        <div style="margin-top:3px">${chip('👤 ' + esc(st.doer), 'var(--gray-100)', 'var(--gray-700)')}${chip('⏱ ' + esc(st.due), 'var(--gray-100)', 'var(--gray-700)')}${st.only ? chip('🔀 ' + esc(st.only), 'var(--color-warning-bg)', 'var(--color-warning-text)') : ''}</div>
+        <div style="margin-top:3px">${chip(liveDoer(st), 'var(--gray-100)', 'var(--gray-700)')}${chip(liveTat(st), 'var(--gray-100)', 'var(--gray-700)')}${st.only ? chip('🔀 ' + esc(st.only), 'var(--color-warning-bg)', 'var(--color-warning-text)') : ''}</div>
         ${st.fill && st.fill !== '—' ? `<div style="font-size:13px;color:var(--gray-700);margin-top:5px"><b>Bharna:</b> ${esc(st.fill)}</div>` : ''}
         ${st.cond && st.cond.length ? `<div style="margin-top:6px;padding:4px 9px 6px;border-radius:9px;background:var(--gray-50);border:1px dashed var(--gray-200)">${list(st.cond, '⚡')}</div>` : ''}
       </div></div>`).join('');
@@ -28794,6 +28938,7 @@ async function openFmsFlowModal(keys, sel) {
   _fmsFlowModalKeys = keys;
   _fmsFlowModalSel = sel || keys[0];
   try { await fmsFlowsReady(); } catch (e) { showToast(e.message, 'error'); return; }
+  await fmsLiveLoad(false);
   const flows = window.FMS_FLOWS.filter(x => keys.includes(x.key));
   const f = flows.find(x => x.key === _fmsFlowModalSel) || flows[0];
   if (!f) { showToast('Is FMS ka workflow nahi mila', 'error'); return; }
@@ -28849,7 +28994,7 @@ async function fmsFlowPdf(key) {
     for (const st of f.steps) {
       need(18);
       text(`${st.no}. ${st.name}`, { size: 12, bold: true, color: [20, 20, 20], gap: 0.8 });
-      text(`Doer: ${st.doer}    |    Time: ${st.due}`, { size: 9.5, color: [80, 80, 80], indent: 5, gap: 0.6 });
+      text(`Doer: ${(fmsLiveStep(f.key, st) || {}).doers && fmsLiveStep(f.key, st).doers.length ? fmsLiveStep(f.key, st).doers.join(', ') : st.doer}    |    Time: ${(fmsLiveStep(f.key, st) || {}).tat && fmsLiveStep(f.key, st).tat !== '—' ? fmsLiveStep(f.key, st).tat : st.due}`, { size: 9.5, color: [80, 80, 80], indent: 5, gap: 0.6 });
       if (st.only) text(`Sirf jab: ${st.only}`, { size: 9.5, bold: true, color: [146, 64, 14], indent: 5, gap: 0.6 });
       if (st.fill && st.fill !== '—') text(`Bharna: ${st.fill}`, { size: 9.5, indent: 5, gap: 0.6 });
       if (st.cond && st.cond.length) { text('Condition:', { size: 9.5, bold: true, color: [146, 64, 14], indent: 5, gap: 0.4 }); bullets(st.cond, '>', 9, [60, 60, 60]); }
@@ -31580,10 +31725,10 @@ const REPL_STEP_DEFS = [
   { n: 5,  key: 'assign',   label: 'Give to Mechanic',              doer: 'Priyanka', tat: '4 hours' },
   // 2026-10-17: spare control on the repair path. `n` = stable id (step doers are
   // saved by it), list order = flow order, `no` = the number shown.
-  { n: 14, key: 'spareissue', label: 'Spare Issue to Mechanic',     doer: 'Niranjan', tat: '4 hours' },
+  { n: 14, key: 'spareissue', label: 'Spare Issue to Mechanic',     doer: 'Shalu', tat: '4 hours' },
   { n: 6,  key: 'repair',   label: 'Repair & Test',                 doer: 'Mechanic', tat: 'Lead time' },
-  { n: 15, key: 'takeout',  label: 'Spare Takeout (Used / Return)', doer: 'Mechanic', tat: '4 hours' },
-  { n: 16, key: 'sparecheck', label: 'Spare Check (Niranjan)',      doer: 'Niranjan', tat: '4 hours' },
+  // 2026-12-21: Spare Takeout (n 15) removed — used / received back is filled at Spare Check.
+  { n: 16, key: 'sparecheck', label: 'Spare Check + Spare Received Back', doer: 'Niranjan', tat: '4 hours' },
   { n: 7,  key: 'exchange', label: 'Instant Exchange',              doer: 'Aziz', tat: '6 hours' },
   { n: 8,  key: 'inform',   label: 'Inform Dealer / Salesman',      doer: 'Priyanka', tat: '4 hours' },
   { n: 10, key: 'cn',       label: 'Make Credit Note',              doer: 'Accountant', tat: '1 day' },
@@ -31591,8 +31736,8 @@ const REPL_STEP_DEFS = [
   // Client 2026-11-05: goods checked AFTER the credit note — usable → IMS, not usable → Vendor Bin.
   { n: 18, key: 'goodscheck', label: 'To Check Goods (Usable → IMS / Vendor Bin)', doer: 'Aziz', tat: '4 hours' },
   { n: 17, key: 'deliveryassign', label: 'Assign Delivery Person',  doer: 'Priyanka', tat: '4 hours' },
-  { n: 12, key: 'handover', label: 'Handover (OTP)',                doer: 'Delivery person', tat: '2 days' },
-  { n: 13, key: 'cashstaff', label: 'Cash from Staff',              doer: 'Accountant', tat: '1 day' }
+  { n: 12, key: 'handover', label: 'Handover (OTP)',                doer: 'Shalu / Delivery person', tat: '2 days' },
+  { n: 13, key: 'cashstaff', label: 'Cash from Staff',              doer: 'Shalu', tat: '1 day' }
 ];
 REPL_STEP_DEFS.forEach((sd, i) => { sd.no = i + 1; sd.disp = `${i + 1}.`; });
 // Display number of a step / task (older cached tasks have no `no`).
@@ -31665,9 +31810,9 @@ const rplCatChip = r => r.category ? `<span style="font-size:11px;font-weight:70
 function rplCanDo(r) {
   const t = r.task;
   if (!t) return false;
-  if ((t.key === 'repair' || t.key === 'takeout') && Number(r.mechanicUserId) === Number(ME.id)) return true;
-  // Handover: only the delivery person named at "Assign Delivery Person" (or admin).
-  if (t.key === 'handover' && r.deliveryUserId) return rplMe.isAdmin || Number(r.deliveryUserId) === Number(ME.id);
+  if (t.key === 'repair' && Number(r.mechanicUserId) === Number(ME.id)) return true;
+  // Handover: the delivery person named at "Assign Delivery Person", the Handover step doers (Shalu), or admin.
+  if (t.key === 'handover' && r.deliveryUserId) return rplMe.isAdmin || Number(r.deliveryUserId) === Number(ME.id) || rplMe.mySteps.includes(t.n);
   return rplMe.mySteps.includes(t.n);
 }
 function rplSearchMatch(r, q) {
@@ -32197,7 +32342,13 @@ function rplTaskFormHtml(r) {
       ${L('Remark')}<input id="${id}_remark" placeholder="e.g. purana kharab part bhi wapas diya" style="${RPL_INPUT}"/>
       <div style="display:flex;gap:8px">${btn('✓ Takeout Save — Niranjan ko', 'takeout')}</div>`;
   } else if (t.key === 'sparecheck') {
-    inner = `${rplSparesHtml(r)}
+    // Spare received back (was the Spare Takeout step till 2026-12-21): lagaye + wapas = diye.
+    const iss = r.takeoutAt ? [] : (r.spareIssueItems || []);
+    inner = `${iss.length ? `${L('Spare received back — har spare: kitne lagaye, kitne wapas aaye', true)}
+      <table style="font-size:12.5px;margin-bottom:10px"><thead><tr><th>Spare</th><th>Diye</th><th>Lagaye</th><th>Wapas aaye</th></tr></thead><tbody>
+      ${iss.map((x, i) => `<tr><td>${esc(x.item)}</td><td><b>${esc(x.qty)}</b></td>
+        <td><input id="${id}_used_${i}" type="number" min="0" value="${esc(x.qty)}" oninput="const q=${Number(x.qty) || 0},u=Number(this.value)||0,e=document.getElementById('${id}_ret_${i}');if(e)e.value=Math.max(0,q-u)" style="${RPL_INPUT};width:70px;margin:0"/></td>
+        <td><input id="${id}_ret_${i}" type="number" min="0" value="0" style="${RPL_INPUT};width:70px;margin:0"/></td></tr>`).join('')}</tbody></table>` : rplSparesHtml(r)}
       ${L('Wapas aaye spare / repaired product check karo', true)}${radio(`${id}_sc`, [{ v: 'OK', l: '✅ Sab mil gaya — OK' }, { v: 'Short', l: '⚠️ Short / kami hai' }])}
       ${L('Remark')}<input id="${id}_remark" placeholder="Short ho to kya kam hai" style="${RPL_INPUT}"/>
       ${rplOwPay(r) ? `<div style="border:1px solid var(--color-warning-border, #f5c26b);background:var(--color-warning-bg, #fff8e6);border-radius:10px;padding:10px 12px;margin-bottom:10px">
@@ -32401,7 +32552,12 @@ async function submitReplAction(id, action, btnEl, preset) {
     const it = rplData.find(x => x.id === id);
     body = { items: ((it && it.spareIssueItems) || []).map((x, i) => ({ used: val(`used_${i}`), returned: val(`ret_${i}`) })), remark: val('remark') };
   }
-  else if (action === 'sparecheck') body = { status: radio('sc'), remark: val('remark'), owServiceCharge: val('owsvc'), owSpareAmount: val('owspr') };
+  else if (action === 'sparecheck') {
+    const it = rplData.find(x => x.id === id);
+    const iss = it && !it.takeoutAt ? (it.spareIssueItems || []) : [];
+    body = { status: radio('sc'), remark: val('remark'), owServiceCharge: val('owsvc'), owSpareAmount: val('owspr'),
+      items: iss.map((x, i) => ({ used: val(`used_${i}`), returned: val(`ret_${i}`) })) };
+  }
   else if (action === 'repair') body = { tested: val('tested'), remark: val('remark') };
   else if (action === 'exchange') {
     const qtyEl = document.getElementById(`${p}_qty`);

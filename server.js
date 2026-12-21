@@ -351,9 +351,13 @@ const mailTransporter = nodemailer.createTransport({
   }
 })();
 
+// Users made with only a mobile number get a placeholder login email (users.email is unique + required).
+const PLACEHOLDER_EMAIL_DOMAIN = '@mobile.ajanta';
+const isPlaceholderEmail = e => String(e || '').toLowerCase().endsWith(PLACEHOLDER_EMAIL_DOMAIN);
 // Reusable email sender — never throws (failures are logged only)
 async function sendMail(to, subject, html) {
   if (!to || !process.env.SMTP_USER) return;
+  if (isPlaceholderEmail(to)) return; // mobile-only user — no real mailbox
   try {
     await mailTransporter.sendMail({
       from: `"${process.env.SMTP_FROM_NAME || 'Task Manager'}" <${process.env.SMTP_USER}>`,
@@ -1445,10 +1449,17 @@ app.post('/api/login',
       return res.status(429).json({ error: `Too many wrong passwords — please wait ${LOGIN_FAIL_WINDOW_MIN} minutes and try again.` });
     }
 
-    let [rows] = await db.query('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+    // Mobile number instead of email (client 2026-12-21: "mobile number se bhi user create krne ka option") —
+    // last 10 digits of the user's phone. Several users can share a number; the password (and, if still
+    // more than one, the name) picks the account, same as a shared email.
+    const loginDigits = String(email || '').replace(/\D/g, '');
+    const byMobile = !String(email || '').includes('@') && loginDigits.length >= 10;
+    let [rows] = byMobile
+      ? await db.query("SELECT * FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone,''),'[^0-9]',''),10)=?", [loginDigits.slice(-10)])
+      : await db.query('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
 
     // No user found in memory — resync from Sheet and retry
-    if (!rows.length) {
+    if (!rows.length && !byMobile) {
       try { await db.resync(); } catch(_) {}
       const [rows2] = await db.query('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
       rows = rows2;
@@ -1460,7 +1471,7 @@ app.post('/api/login',
 
     if (!matches.length) {
       await loginFailed(failKeyId, loginClientIp(req));
-      return res.status(401).json({ error: 'Invalid email or password' });
+      return res.status(401).json({ error: byMobile ? 'Mobile number ya password galat hai' : 'Invalid email or password' });
     }
 
     if (matches.length > 1) {
@@ -4336,10 +4347,16 @@ const USER_ROLES = ['admin', 'hod', 'pc', 'user'];
 const cleanRole = r => USER_ROLES.includes(String(r || '').trim().toLowerCase()) ? String(r).trim().toLowerCase() : 'user';
 app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const { name, email, notification_email, password, role, phone, department, week_off, extra_off, track_km } = req.body;
-    if (!name || !email || !password) return res.status(400).json({ error: 'All fields required' });
+    const { name, notification_email, password, role, phone, department, week_off, extra_off, track_km } = req.body;
+    let email = String(req.body.email || '').trim();
+    // Mobile-only user (client 2026-12-21): no email → logs in with the mobile number. The email column is
+    // unique and required, so it holds a placeholder that is never mailed (see isPlaceholderEmail).
+    const mob = sfmsNormalizeMobile(String(phone || '').trim());
+    if (!email && mob) email = `${mob.slice(-10)}${PLACEHOLDER_EMAIL_DOMAIN}`;
+    if (!name || !email || !password) return res.status(400).json({ error: 'Naam, password aur Email ya Mobile number chahiye' });
+    if (phone && !mob) return res.status(400).json({ error: 'Mobile number galat lag raha hai' });
     const [ex] = await db.query('SELECT id FROM users WHERE email=?', [email]);
-    if (ex[0]) return res.status(400).json({ error: 'Email already exists' });
+    if (ex[0]) return res.status(400).json({ error: isPlaceholderEmail(email) ? 'Is mobile number se user pehle se bana hai' : 'Email already exists' });
     await db.query('INSERT INTO users (name,email,notification_email,password,role,phone,department,week_off,extra_off,track_km) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [name, email, notification_email||'', hashPassword(password), cleanRole(role), phone||null, department||'', week_off||'', extra_off||'', track_km ? 1 : 0]);
     res.json({ success: true });
@@ -4348,7 +4365,16 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
 
 app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const { name, email, notification_email, role, password, phone, department, week_off, extra_off, track_km } = req.body;
+    const { name, notification_email, role, password, phone, department, week_off, extra_off, track_km } = req.body;
+    let email = String(req.body.email || '').trim();
+    // Email left empty on a mobile-only user → keep / make the mobile placeholder (client 2026-12-21).
+    if (!email) {
+      const mob = sfmsNormalizeMobile(String(phone || '').trim());
+      if (!mob) return res.status(400).json({ error: 'Email ya Mobile number chahiye' });
+      email = `${mob.slice(-10)}${PLACEHOLDER_EMAIL_DOMAIN}`;
+    }
+    const [dupe] = await db.query('SELECT id FROM users WHERE email=? AND id<>?', [email, req.params.id]);
+    if (dupe[0]) return res.status(400).json({ error: isPlaceholderEmail(email) ? 'Is mobile number se doosra user pehle se hai' : 'Ye email doosre user ka hai' });
     if (password) await db.query('UPDATE users SET name=?,email=?,notification_email=?,role=?,password=?,phone=?,department=?,week_off=?,extra_off=?,track_km=? WHERE id=?',
       [name,email,notification_email||'',cleanRole(role),hashPassword(password),phone||null,department||'',week_off||'',extra_off||'',track_km?1:0,req.params.id]);
     else await db.query('UPDATE users SET name=?,email=?,notification_email=?,role=?,phone=?,department=?,week_off=?,extra_off=?,track_km=? WHERE id=?',
@@ -6729,6 +6755,14 @@ async function sfmsHandleInOut(req, res, sheetsApi, row, stepDef, nowVal) {
       [row, complainNo, customer, usedBy, settledCash + owTotal, shortDetails, req.session.userId, approver ? approver.id : null]
     );
   }
+  // Bad (old) spares brought back → Vendor Bin (client 2026-12-21). Never blocks the step.
+  if (clean.some(x => x.oldQty > 0)) {
+    try {
+      const info = await sheetsApi.spreadsheets.values.get({ spreadsheetId: SFMS_SHEET_ID, range: `'${SFMS_TAB}'!B${row}:C${row}` });
+      const [complainNo = '', customer = ''] = (info.data.values && info.data.values[0]) || [];
+      await vendorBinAddFromSfms({ row, complainNo, customer, items: clean, userId: req.session.userId });
+    } catch (e) { console.error('[vendor-bin sfms]', e.message); }
+  }
   res.json({ success: true, outcome, totalShort, approverName });
 }
 
@@ -6970,7 +7004,11 @@ const O2D_SHEET_ID = '1UWGXIuB4Igl4siTzbSP9RmtV5EcnubkW2-MJtMu4lbY';
 const O2D_TAB = 'Master.';
 const O2D_HEADER_ROW = 6;
 const O2D_DATA_START_ROW = 7;
-const O2D_LAST_COL = 'BM';
+const O2D_LAST_COL = 'BW';
+// Steps 10–11 (client 2026-12-21) live past the old last column BM; the tab is widened once (o2dEnsureColumns).
+const O2D_MIN_COLS = 75; // BW
+// Orders loaded before steps 10–11 existed are not asked for a bilty / receiving.
+const O2D_POST_STEPS_FROM = '2026-12-21 00:00:00';
 
 // doer + tat (the "Who"/"When" rows in Master.'s own header, rows 3 & 5)
 const O2D_STEPS = [
@@ -7001,8 +7039,68 @@ const O2D_STEPS = [
     extra: [
       { key: 'loaderName', col: 'BF', label: 'Doer Name' },
       { key: 'deliveryBy', col: 'BI', label: 'Delivery By' }
+    ] },
+  // Client 2026-12-21 #1: "O2D mai out of Jaipur ka hai to bilty update krvao" — only orders that go by transport
+  // (Deliver by Transport = Yes, or Delivery By says transport); the rest get 'Not Required' (o2dAutoStatus).
+  { n: 10, label: 'Bilty Update (Out of Jaipur)', doer: 'Dispatch', tat: '1 day', tatHours: 24, planned: 'BN', actual: 'BO', status: 'BP',
+    extra: [
+      { key: 'biltyPhoto', col: 'BQ', label: 'Bilty Photo' },
+      { key: 'transportName', col: 'BR', label: 'Transport' }
+    ] },
+  // Client 2026-12-21 #2: "new step upload receiving, image upload optional".
+  { n: 11, label: 'Upload Receiving', doer: 'CRM', tat: '2 days', tatHours: 48, planned: 'BS', actual: 'BT', status: 'BU',
+    extra: [
+      { key: 'receivingPhoto', col: 'BV', label: 'Receiving Photo' },
+      { key: 'receivingNote', col: 'BW', label: 'Receiving Remark' }
     ] }
 ];
+const O2D_DISPATCH_STEP = 9; // Load Goods — the order has left once this is done
+// A step that is not asked of this row, worked out from the row's own cells (`val(col)`):
+// bilty for an order that does not go by transport, and steps 10–11 for orders dispatched before they existed.
+function o2dIsOutstation(val) {
+  return String(val('H') || '').trim().toLowerCase() === 'yes' || /transport|bilty/i.test(String(val('BI') || ''));
+}
+function o2dAutoStatus(n, val) {
+  if (n < 10) return '';
+  const load = O2D_STEPS[O2D_DISPATCH_STEP - 1];
+  const loadAt = val(load.actual);
+  if (val(load.status) && loadAt !== '' && loadAt != null) {
+    const at = typeof loadAt === 'number' ? sfmsSerialToDate(loadAt) : String(loadAt);
+    if (at && at < O2D_POST_STEPS_FROM) return 'Old';
+  }
+  if (n === 10 && !o2dIsOutstation(val)) return 'Not Required';
+  return '';
+}
+// 'YYYY-MM-DD HH:MM:SS' + hours, same naive string form.
+function o2dAddHours(dt, hours) {
+  const m = String(dt || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return '';
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + hours * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+}
+// Widen Master. to O2D_MIN_COLS and label the new step columns once (reads of A:BW fail on a 65-column grid).
+let _o2dColsOk = false;
+async function o2dEnsureColumns() {
+  if (_o2dColsOk) return;
+  const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
+  const meta = await sheetsApi.spreadsheets.get({ spreadsheetId: O2D_SHEET_ID, fields: 'sheets.properties(sheetId,title,gridProperties.columnCount)' });
+  const tab = meta.data.sheets.find(t => t.properties.title === O2D_TAB);
+  if (!tab) throw new Error(`O2D tab ${O2D_TAB} not found`);
+  const have = tab.properties.gridProperties.columnCount;
+  if (have < O2D_MIN_COLS) {
+    await sheetsApi.spreadsheets.batchUpdate({ spreadsheetId: O2D_SHEET_ID, requestBody: { requests: [
+      { appendDimension: { sheetId: tab.properties.sheetId, dimension: 'COLUMNS', length: O2D_MIN_COLS - have } }] } });
+    await sheetsApi.spreadsheets.values.batchUpdate({ spreadsheetId: O2D_SHEET_ID, requestBody: { valueInputOption: 'RAW', data: [
+      { range: `'${O2D_TAB}'!BN1:BW6`, values: [
+        ['Step-10', '', '', '', '', 'Step-11', '', '', '', ''],
+        ['Bilty Update (Out of Jaipur)', '', '', '', '', 'Upload Receiving', '', '', '', ''],
+        ['Dispatch (ERP)', '', '', '', '', 'CRM (ERP)', '', '', '', ''],
+        ['Sirf transport wale order', '', '', '', '', 'Photo optional', '', '', '', ''],
+        ['24:00:00', '', '', '', '', '48:00:00', '', '', '', ''],
+        ['Planned', 'Actual', 'Status', 'Bilty Photo', 'Transport', 'Planned', 'Actual', 'Status', 'Receiving Photo', 'Receiving Remark']] }] } });
+    console.log(`O2D: ${O2D_TAB} widened ${have} → ${O2D_MIN_COLS} columns (steps 10–11)`);
+  }
+  _o2dColsOk = true;
+}
 
 // ── O2D step doers — who's actually assigned to each of the 9 fixed steps.
 // O2D_STEPS' own `doer` field is just a static role label ("Accountant",
@@ -7031,6 +7129,19 @@ async function getO2dStepDoersMap() {
   ));
   const map = {};
   rows.forEach(r => { (map[r.step_n] = map[r.step_n] || []).push({ id: r.id, name: r.name }); });
+  // New steps 10–11 (client 2026-12-21) start with Load Goods' doers (bilty) and Arrange Loader's (receiving)
+  // — once; the admin changes them in Step Doers like any step.
+  if (!map[10] && !map[11] && (map[9] || map[7])) {
+    try {
+      await ensureAppSettingsTable();
+      const [lock] = await db.query("INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES ('o2d_steps_10_11_doers_seeded', '1')");
+      if (lock.affectedRows) {
+        const seed = [...(map[9] || []).map(d => [10, d.id]), ...(map[7] || map[9] || []).map(d => [11, d.id])];
+        if (seed.length) await db.query('INSERT IGNORE INTO o2d_step_doers (step_n, user_id) VALUES ?', [seed]);
+        seed.forEach(([n, id]) => { const u = rows.find(r => r.id === id); (map[n] = map[n] || []).push({ id, name: u ? u.name : '' }); });
+      }
+    } catch (e) { console.error('O2D steps 10–11 doers:', e.message); }
+  }
   _o2dStepDoersCache = { map, ts: Date.now() };
   return map;
 }
@@ -7105,6 +7216,8 @@ async function readO2dOrdersFromSheet() {
         });
         break;
       } catch (e) {
+        // Tab not widened for steps 10–11 yet → widen once and read again.
+        if (/exceeds grid limits/i.test(e.message || '') && !_o2dColsOk && attempt < 2) { await o2dEnsureColumns(); continue; }
         const isRateLimit = e.code === 429 || (e.message || '').includes('Quota exceeded');
         if (!isRateLimit || attempt >= 2) throw e;
         await new Promise(r => setTimeout(r, 2000 * (attempt + 1)));
@@ -7142,7 +7255,7 @@ async function readO2dOrdersFromSheet() {
         const step = {
           planned: sd.planned ? sfmsSerialToDate(get(sd.planned)) : '',
           actual: sd.actual ? sfmsSerialToDate(get(sd.actual)) : '',
-          status: get(sd.status) || ''
+          status: get(sd.status) || o2dAutoStatus(sd.n, get)
         };
         sd.extra.forEach(e => {
           const val = get(e.col);
@@ -7150,6 +7263,10 @@ async function readO2dOrdersFromSheet() {
         });
         return step;
       });
+      // Steps 10–11 have no Planned formula in the sheet — planned = previous step done + its TAT.
+      line.steps.forEach((s, i) => { const sd = O2D_STEPS[i];
+        if (sd.tatHours && !s.planned && i > 0 && line.steps[i - 1].actual) s.planned = o2dAddHours(line.steps[i - 1].actual, sd.tatHours); });
+      line.outstation = o2dIsOutstation(get);
       // A "No" answer (e.g. Accounts not ok, item Not Available) ends the
       // line right there — it doesn't count as clearing the step, and
       // nothing past it is expected to happen (see o.cancelled below).
@@ -7274,6 +7391,9 @@ async function readO2dOrdersFromSheet() {
       o.cancelled = cancelled;
       o.cancelledStepLabel = cancelledStepLabel;
       o.closed = cancelled || currentStep === O2D_STEPS.length;
+      // Load Goods done = the goods have left (steps 10–11, bilty / receiving, may still be open).
+      o.dispatched = !cancelled && currentStep >= O2D_DISPATCH_STEP;
+      o.outstation = group.some(l => l.outstation);
       return o;
     });
 
@@ -7443,7 +7563,10 @@ const DEALER_DETAIL_COLS = [['owner_name', 'VARCHAR(255)'], ['alt_phone', 'VARCH
   ['hidden_at', 'DATETIME'], ['hidden_by', 'INT'],
   // owners_json: up to 4 owners [{name, relation, dob, anniversary}] — papa + bete, bhai-bhai partners (client video 2026-11-19).
   // owner_name / dob / anniversary keep owner #1 so greetings and old screens work as before.
-  ['owners_json', 'TEXT']];
+  ['owners_json', 'TEXT'],
+  // The party's salesman (client 2026-12-21: "Dealer master mai party ke sales person dalne ka option") — Payment
+  // Follow-up uses it before the O2D "Order By" guess, and the 30-day overdue task goes to him.
+  ['salesman_user_id', 'INT'], ['salesman_name', 'VARCHAR(150)']];
 // Owners of a dealer row: the saved list, or owner #1 from the old columns.
 function dealerOwners(row) {
   try { const a = JSON.parse(row.owners_json || 'null'); if (Array.isArray(a) && a.length) return a; } catch (e) { /* old row */ }
@@ -7608,6 +7731,8 @@ app.get('/api/o2d-fms/dealers', requireAuth, async (req, res) => {
         dob: row.dob || '', anniversary: row.anniversary || '', gstNo: row.gst_no || '', notes: row.notes || '',
         owners: dealerOwners(row), updatedAt: row.details_updated_at || '', updatedBy: row.details_by_name || '' };
       d.hiddenAt = row.hidden_at_s || '';
+      d.salesmanId = row.salesman_user_id == null ? null : Number(row.salesman_user_id);
+      d.salesmanName = row.salesman_name || '';
       d.bilty = row.bilty_url || row.bilty_transport ? { url: row.bilty_url || '', transport: row.bilty_transport || '', updatedAt: row.bilty_updated_at || '' } : null;
     });
 
@@ -7835,6 +7960,18 @@ app.put('/api/o2d-fms/dealers/:name/details', requireAuth, async (req, res) => {
          address=VALUES(address), dob=VALUES(dob), anniversary=VALUES(anniversary), gst_no=VALUES(gst_no), notes=VALUES(notes),
          details_updated_by=VALUES(details_updated_by), details_updated_at=NOW()${owners ? ', owners_json=VALUES(owners_json)' : ''}${hasLoc ? ', location_lat=VALUES(location_lat), location_lng=VALUES(location_lng)' : ''}`,
       [name, ...vals, req.session.userId, ...(owners ? [JSON.stringify(owners)] : []), ...(hasLoc ? [lat, lng] : [])]));
+    // Salesman of the party (client 2026-12-21) — '' / null clears it.
+    if (Object.prototype.hasOwnProperty.call(b, 'salesmanId')) {
+      const sid = Number(b.salesmanId) || null;
+      let sname = null;
+      if (sid) {
+        const [[u]] = await db.query('SELECT name FROM users WHERE id=?', [sid]);
+        if (!u) return res.status(400).json({ error: 'Salesman nahi mila' });
+        sname = u.name;
+      }
+      if (!_dealerDetailColsOk) await ensureDealerDetailCols();
+      await db.query('UPDATE o2d_dealers SET salesman_user_id=?, salesman_name=? WHERE counter_name=?', [sid, sname, name]);
+    }
     if (phone) await syncDealerPhone(name, phone, 'dealer');
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
@@ -9938,7 +10075,6 @@ app.post('/api/o2d-fms/new-order', requireAuth, async (req, res) => {
 async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
   const stepDef = O2D_STEPS.find(s => s.n === stepNum);
   if (!stepDef) return { rowsUpdated: -1 };
-  const priorStatusCols = O2D_STEPS.filter(s => s.n < stepNum).map(s => s.status);
 
   // Reads from C (Counter Name) instead of Q so the counter name is
   // available for post-write side effects (e.g. WhatsApp-ing the dealer
@@ -9954,10 +10090,12 @@ async function writeO2dStepForOrder(sheetsApi, orderNo, stepNum, body) {
   keyRows.forEach((r, i) => {
     if ((r[qOffset] || '') !== orderNo) return;
     if (r[colToIdx(stepDef.status) - cOffset]) return; // already has this step
+    const val = col => r[colToIdx(col) - cOffset];
+    if (o2dAutoStatus(stepNum, val)) return; // not asked of this row (bilty for a Jaipur order, pre-step-10 order)
     // A "No" on any prior step already ended the order (see getO2dOrders) —
     // never let a later step get written for a row that's really cancelled.
-    const priorDone = priorStatusCols.every(col => {
-      const v = r[colToIdx(col) - cOffset];
+    const priorDone = O2D_STEPS.filter(s => s.n < stepNum).every(s => {
+      const v = val(s.status) || o2dAutoStatus(s.n, val);
       return v && v !== 'No';
     });
     if (priorDone) { targetRows.push(O2D_DATA_START_ROW + i); if (!counterName) counterName = r[0] || ''; }
@@ -10269,6 +10407,25 @@ app.put('/api/o2d-fms/order/:orderNo/step/:stepNum', requireAuth, async (req, re
       } catch (e) { console.error('O2D not-available → hold order:', e.message); holdOrderNo = null; }
     }
 
+    // Bilty Update (step 10): the photo / transport also become the dealer's sample bilty (Dealer Master 🚚).
+    if (stepNum === 10 && counterName && (req.body.biltyPhoto || req.body.transportName)) {
+      try {
+        await withDealerTables(async () => { await ensureDealerDetailCols(); await db.query(
+          `INSERT INTO o2d_dealers (counter_name, bilty_url, bilty_transport, bilty_updated_at) VALUES (?,?,?,NOW())
+           ON DUPLICATE KEY UPDATE bilty_url=COALESCE(VALUES(bilty_url), bilty_url), bilty_transport=COALESCE(VALUES(bilty_transport), bilty_transport), bilty_updated_at=NOW()`,
+          [counterName, String(req.body.biltyPhoto || '').slice(0, 1000) || null, String(req.body.transportName || '').trim().slice(0, 255) || null]); });
+      } catch (e) { console.error('O2D bilty → dealer:', e.message); }
+    }
+    // Upload Receiving (step 11) = the customer got the goods → delivery date for Payment Follow-up's delivery dues.
+    if (stepNum === 11) {
+      try {
+        await o2dDeliveryTable();
+        await db.query(`INSERT IGNORE INTO o2d_deliveries (order_no, delivered_on, remark, marked_by) VALUES (?, CURDATE(), ?, ?)`,
+          [String(orderNo).slice(0, 60), String(req.body.receivingNote || 'Receiving upload (O2D step 11)').trim().slice(0, 500), req.session.userId]);
+        _ddSyncAt = 0;
+      } catch (e) { console.error('O2D receiving → delivery:', e.message); }
+    }
+
     // Make Bill (step 4) — WhatsApp the dealer as soon as the invoice is
     // uploaded. Only fires when there's actually a phone number on file
     // (Dealers tab) and an invoice was attached; a missing phone shouldn't
@@ -10489,7 +10646,7 @@ app.post('/api/o2d-fms/order/:orderNo/cancel', requireAuth, async (req, res) => 
     const orders = await getO2dOrders();
     const o = orders.find(x => x.orderNo === orderNo);
     if (!o) return res.status(404).json({ error: `Order ${orderNo} not found` });
-    if (o.closed && !o.cancelled) return res.status(400).json({ error: 'Order is already dispatched — it cannot be cancelled' });
+    if ((o.closed || o.dispatched) && !o.cancelled) return res.status(400).json({ error: 'Order is already dispatched — it cannot be cancelled' });
     const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
     // "No" on each still-active line's own pending step — the sheet's
     // existing meaning of a cancelled line, read by GP / stock / MIS.
@@ -12912,10 +13069,11 @@ const REPL_STEPS = [
   { n: 3,  key: 'category', label: 'Decide Category',               doer: 'Priyanka', tatH: 4 },
   { n: 4,  key: 'warranty', label: 'Warranty & Charges',            doer: 'Priyanka / Aziz', tatH: 8 },
   { n: 5,  key: 'assign',   label: 'Give to Mechanic',              doer: 'Priyanka', tatH: 4 },
-  { n: 14, key: 'spareissue', label: 'Spare Issue to Mechanic',     doer: 'Niranjan', tatH: 4 },
+  { n: 14, key: 'spareissue', label: 'Spare Issue to Mechanic',     doer: 'Shalu', tatH: 4 },
   { n: 6,  key: 'repair',   label: 'Repair & Test',                 doer: 'Mechanic', tatH: 48 },
-  { n: 15, key: 'takeout',  label: 'Spare Takeout (Used / Return)', doer: 'Mechanic', tatH: 4 },
-  { n: 16, key: 'sparecheck', label: 'Spare Check (Niranjan)',      doer: 'Niranjan', tatH: 4 },
+  // Client list 2026-12-21 #10: Spare Takeout (n 15) removed — the used / received-back count is
+  // now part of Spare Check. Old records keep their takeout_items.
+  { n: 16, key: 'sparecheck', label: 'Spare Check + Spare Received Back', doer: 'Niranjan', tatH: 4 },
   { n: 7,  key: 'exchange', label: 'Instant Exchange',              doer: 'Aziz', tatH: 6 },
   { n: 8,  key: 'inform',   label: 'Inform Dealer / Salesman',      doer: 'Priyanka', tatH: 4 },
   // Client 2026-11-05: the goods check moved to AFTER the credit note — "To Check Goods":
@@ -12927,10 +13085,10 @@ const REPL_STEPS = [
   // Client list 2026-10-26 #14: Priyanka names who delivers; only that person
   // (or admin) then does the Handover OTP.
   { n: 17, key: 'deliveryassign', label: 'Assign Delivery Person',  doer: 'Priyanka', tatH: 4 },
-  { n: 12, key: 'handover', label: 'Handover (OTP)',                doer: 'Delivery person', tatH: 48 },
+  { n: 12, key: 'handover', label: 'Handover (OTP)',                doer: 'Shalu / Delivery person', tatH: 48 },
   // Out-of-warranty charges taken from the customer are collected from the
   // staff who took them (client, 2026-10-13).
-  { n: 13, key: 'cashstaff', label: 'Cash from Staff',              doer: 'Accountant', tatH: 24 }
+  { n: 13, key: 'cashstaff', label: 'Cash from Staff',              doer: 'Shalu', tatH: 24 }
 ];
 REPL_STEPS.forEach((s, i) => { s.no = i + 1; });
 const REPL_N = Object.fromEntries(REPL_STEPS.map(s => [s.key, s.n]));
@@ -13062,21 +13220,137 @@ async function ensureVendorBinTable() {
     added_by INT NULL, added_by_name VARCHAR(150) NULL, added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     cleared_at DATETIME NULL, cleared_by_name VARCHAR(150) NULL, clear_note VARCHAR(500) NULL,
     INDEX idx_vb_open (cleared_at)
-  )`);
+  ) DEFAULT CHARSET=utf8mb4`);
+  // 2026-12-21: vendor name per row + src_key so FMS feeds (Complaint FMS In/Out bad spares)
+  // don't double-add on a resubmit; table was latin1 → utf8mb4 for ₹/Hindi remarks.
+  const [cols] = await db.query('SHOW COLUMNS FROM vendor_bin');
+  const have = new Set(cols.map(c => c.Field));
+  if (!have.has('vendor')) {
+    await db.query('ALTER TABLE vendor_bin CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
+    await db.query('ALTER TABLE vendor_bin ADD COLUMN vendor VARCHAR(255) NULL');
+  }
+  if (!have.has('src_key')) await db.query('ALTER TABLE vendor_bin ADD COLUMN src_key VARCHAR(191) NULL, ADD UNIQUE KEY uq_vb_src (src_key)');
   _vendorBinOk = true;
+}
+// Vendor for a bin item: earlier bin row for the same item with a vendor → GP item vendor
+// (picked by hand) → latest Purchase PO for that product. Item names come as
+// "AJT94 — Geyser 10Ltr…" (IMS) or free text; IMS aliases link the old names.
+async function vendorBinResolveVendors(items) {
+  const out = {};
+  const list = [...new Set(items.map(x => String(x || '').trim()).filter(Boolean))];
+  if (!list.length) return out;
+  const keysFor = {}, codes = new Set();
+  for (const it of list) {
+    const m = it.match(/^([A-Z0-9][A-Z0-9-]{1,31})\s+[—-]\s+(.+)$/);
+    const desc = m ? m[2] : it;
+    keysFor[it] = { code: m ? m[1] : '', keys: new Set([stockNameKey(desc), gpKey(desc), stockNameKey(it), gpKey(it)].filter(Boolean)) };
+    if (m) codes.add(m[1]);
+  }
+  try {
+    if (codes.size) {
+      const [al] = await db.query('SELECT alias_key, item_code FROM ajanta_stock_aliases WHERE item_code IN (?)', [[...codes]]);
+      for (const it of list) for (const a of al) if (a.item_code === keysFor[it].code) keysFor[it].keys.add(a.alias_key);
+    }
+  } catch (e) { /* aliases table may not exist yet */ }
+  const byKey = {};
+  const put = (name, vendor) => {
+    vendor = String(vendor || '').trim(); if (!vendor) return;
+    for (const k of [stockNameKey(name), gpKey(name)]) if (k && !byKey[k]) byKey[k] = vendor;
+  };
+  try {
+    const [prev] = await db.query(`SELECT item, vendor FROM vendor_bin WHERE vendor IS NOT NULL AND vendor<>'' ORDER BY id DESC LIMIT 2000`);
+    const prevBy = {}; for (const r of prev) if (!prevBy[r.item]) prevBy[r.item] = r.vendor;
+    for (const it of list) if (prevBy[it]) out[it] = prevBy[it];
+  } catch (e) { /* ignore */ }
+  try { await ensureGpItemVendors(); const [iv] = await db.query('SELECT item_name, vendor FROM gp_item_vendors'); for (const r of iv) put(r.item_name, r.vendor); } catch (e) { /* ignore */ }
+  try {
+    const [pos] = await db.query('SELECT vendor_name, lines_json FROM erp_purchase_orders ORDER BY id DESC LIMIT 400');
+    for (const po of pos) {
+      let lines = []; try { lines = JSON.parse(po.lines_json || '[]'); } catch (e) { lines = []; }
+      for (const l of lines) put(Array.isArray(l) ? l[4] : (l && l.productName), po.vendor_name);
+    }
+    const [arc] = await db.query('SELECT product_name, vendor_name FROM purchase_po_archive ORDER BY id DESC LIMIT 2000');
+    for (const a of arc) put(a.product_name, a.vendor_name);
+  } catch (e) { /* ignore */ }
+  for (const it of list) {
+    if (out[it]) continue;
+    for (const k of keysFor[it].keys) if (byKey[k]) { out[it] = byKey[k]; break; }
+  }
+  return out;
+}
+// Fills vendor on open rows that have none (best effort, writes back what it finds).
+async function vendorBinFillVendors(rows) {
+  const need = rows.filter(r => !r.vendor);
+  if (!need.length) return;
+  const found = await vendorBinResolveVendors(need.map(r => r.item));
+  for (const r of need) {
+    const v = found[String(r.item || '').trim()];
+    if (!v) continue;
+    r.vendor = v;
+    await db.query("UPDATE vendor_bin SET vendor=? WHERE id=? AND (vendor IS NULL OR vendor='')", [v, r.id]);
+  }
+}
+// Complaint FMS Check In/Out: old (bad) pieces brought back → Vendor Bin, one row per spare.
+// src_key keeps a resubmitted In/Out from adding them twice (qty updated while still open).
+async function vendorBinAddFromSfms({ row, complainNo, customer, items, userId }) {
+  const bad = (items || []).filter(x => x.oldQty > 0 && x.item);
+  if (!bad.length) return;
+  await ensureVendorBinTable();
+  const [[me]] = await db.query('SELECT name FROM users WHERE id=?', [userId]);
+  const vendors = await vendorBinResolveVendors(bad.map(x => x.item));
+  for (const x of bad) {
+    const key = `sfms|${complainNo || row}|${gpKey(x.item)}`.slice(0, 191);
+    await db.query(`INSERT INTO vendor_bin (item, qty, source, ref_code, party, remark, added_by, added_by_name, vendor, src_key)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE qty = IF(cleared_at IS NULL, VALUES(qty), qty)`,
+      [String(x.item).slice(0, 255), x.oldQty, 'sfms', String(complainNo || '').slice(0, 60), String(customer || '').slice(0, 255),
+       'Complaint FMS — purana/kharab spare wapas', userId || null, (me && me.name) || '', vendors[String(x.item).trim()] || null, key]);
+  }
 }
 async function canVendorBin(req) {
   return req.session.role === 'admin' || await hasPageGrant(req, 'replacement-fms') || await hasPageGrant(req, 'vendor-ledger') || await hasPageGrant(req, 'vendor-bin');
 }
+// FMS Workflows page — live doers (Step Doers) + TAT from the same step lists the FMS run on
+// (client list 2026-12-21 #9: "doer ya tat change kiya hai to workflow mai change ho jana chahiye").
+app.get('/api/fms-flows/live', requireAuth, async (req, res) => {
+  try {
+    const tatTxt = s => s.tat || (s.tatH ? (s.tatH % 24 === 0 ? `${s.tatH / 24} din` : `${s.tatH} ghante`) : '');
+    const pack = async (steps, getMap) => {
+      let map = {};
+      try { map = await getMap(); } catch (e) { map = {}; }
+      return steps.map(s => ({ n: s.n, label: s.label, tat: tatTxt(s), doers: (map[s.n] || []).map(d => d.name) }));
+    };
+    const out = {
+      o2d: await pack(O2D_STEPS, getO2dStepDoersMap),
+      service: await pack(SFMS_STEPS, getSfmsStepDoersMap),
+      replacement: await pack(REPL_STEPS, getReplStepDoersMap),
+      indent: await pack(INDENT_STEPS, getPurchaseStepDoersMap),
+      po: await pack(PURCHASE_STEPS, getPurchaseStepDoersMap),
+      cheque: await pack(CHEQUE_STEPS, getChequeStepDoersMap),
+      lead: await pack(LEAD_STEPS, getLeadStepDoersMap)
+    };
+    res.json(out);
+  } catch (err) { sendServerError(res, err); }
+});
 app.get('/api/vendor-bin', requireAuth, async (req, res) => {
   try {
     if (!await canVendorBin(req)) return res.status(403).json({ error: 'Replacement FMS / Vendor Ledger access chahiye' });
     await ensureVendorBinTable();
-    const cols = `id, item, qty, source, ref_code, party, remark, added_by_name, DATE_FORMAT(added_at,'%Y-%m-%d %H:%i') AS added_at,
+    const cols = `id, item, qty, source, ref_code, party, remark, vendor, added_by_name, DATE_FORMAT(added_at,'%Y-%m-%d %H:%i') AS added_at,
       DATE_FORMAT(cleared_at,'%Y-%m-%d %H:%i') AS cleared_at, cleared_by_name, clear_note`;
     const [open] = await db.query(`SELECT ${cols} FROM vendor_bin WHERE cleared_at IS NULL ORDER BY added_at DESC, id DESC`);
+    await vendorBinFillVendors(open);
     const [cleared] = await db.query(`SELECT ${cols} FROM vendor_bin WHERE cleared_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) ORDER BY cleared_at DESC, id DESC LIMIT 500`);
-    res.json({ open, cleared });
+    // Vendor pick list: PO vendors + GP item vendors + any typed on the bin.
+    const vset = new Map();
+    const addV = v => { v = String(v || '').trim(); if (v && !vset.has(v.toLowerCase())) vset.set(v.toLowerCase(), v); };
+    try {
+      const [a] = await db.query('SELECT DISTINCT vendor_name v FROM erp_purchase_orders'); a.forEach(r => addV(r.v));
+      const [b] = await db.query('SELECT DISTINCT vendor_name v FROM purchase_po_archive'); b.forEach(r => addV(r.v));
+      const [c] = await db.query('SELECT DISTINCT vendor v FROM gp_item_vendors'); c.forEach(r => addV(r.v));
+    } catch (e) { /* ignore */ }
+    open.concat(cleared).forEach(r => addV(r.vendor));
+    res.json({ open, cleared, vendors: [...vset.values()].sort((x, y) => x.localeCompare(y)) });
   } catch (err) { sendServerError(res, err); }
 });
 app.post('/api/vendor-bin', requireAuth, async (req, res) => {
@@ -13088,8 +13362,23 @@ app.post('/api/vendor-bin', requireAuth, async (req, res) => {
     if (!(qty > 0) || qty > 100000) return res.status(400).json({ error: 'Qty 1 ya zyada likhein' });
     await ensureVendorBinTable();
     const [[me]] = await db.query('SELECT name FROM users WHERE id=?', [req.session.userId]);
-    await db.query('INSERT INTO vendor_bin (item, qty, source, remark, added_by, added_by_name) VALUES (?,?,?,?,?,?)',
-      [item, qty, 'manual', String(b.remark || '').trim().slice(0, 500) || null, req.session.userId, (me && me.name) || '']);
+    let vendor = String(b.vendor || '').trim().slice(0, 255);
+    if (!vendor) vendor = (await vendorBinResolveVendors([item]))[item] || '';
+    await db.query('INSERT INTO vendor_bin (item, qty, source, remark, added_by, added_by_name, vendor) VALUES (?,?,?,?,?,?,?)',
+      [item, qty, 'manual', String(b.remark || '').trim().slice(0, 500) || null, req.session.userId, (me && me.name) || '', vendor || null]);
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
+// Set / change the vendor of a bin row (open rows only).
+app.put('/api/vendor-bin/:id/vendor', requireAuth, async (req, res) => {
+  try {
+    if (!await canVendorBin(req)) return res.status(403).json({ error: 'Replacement FMS / Vendor Ledger access chahiye' });
+    const id = Number(req.params.id);
+    const vendor = String((req.body || {}).vendor || '').trim().slice(0, 255);
+    if (!id) return res.status(400).json({ error: 'Invalid item' });
+    await ensureVendorBinTable();
+    const [r] = await db.query('UPDATE vendor_bin SET vendor=? WHERE id=? AND cleared_at IS NULL', [vendor || null, id]);
+    if (!r.affectedRows) return res.status(404).json({ error: 'Item nahi mila (ya vendor ko bhej diya gaya)' });
     res.json({ success: true });
   } catch (err) { sendServerError(res, err); }
 });
@@ -13128,6 +13417,21 @@ async function getReplStepDoersMap() {
   const map = {};
   rows.forEach(r => { (map[r.step_n] = map[r.step_n] || []).push({ id: r.id, name: r.name }); });
   if (!map[18] && map[9]) map[18] = map[9]; // To Check Goods → whoever did the old Check Returned Goods
+  // Client list 2026-12-21 #10: Spare Issue, Handover (OTP) and Cash from Staff → Shalu. Once only;
+  // admin can change it later in Step Doers.
+  try {
+    const [lock] = await db.query("INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES ('repl_doers_1221_shalu', '1')");
+    if (lock.affectedRows) {
+      const [[shalu]] = await db.query("SELECT id, name FROM users WHERE name LIKE 'Shalu%' ORDER BY id LIMIT 1");
+      if (shalu) {
+        for (const n of [REPL_N.spareissue, REPL_N.handover, REPL_N.cashstaff]) {
+          await db.query('DELETE FROM replacement_step_doers WHERE step_n=?', [n]);
+          await db.query('INSERT IGNORE INTO replacement_step_doers (step_n, user_id) VALUES (?,?)', [n, shalu.id]);
+          map[n] = [{ id: shalu.id, name: shalu.name }];
+        }
+      }
+    }
+  } catch (e) { console.error('Repl doers 12-21:', e.message); }
   _replStepDoersCache = { map, ts: Date.now() };
   return map;
 }
@@ -13177,8 +13481,7 @@ function replStage(r) {
       if (!legacy) {
         if (!r.spare_issue_at) return 'spareissue';
         if (!r.repaired_at) return 'repair';
-        // No spare issued → nothing to take out; Niranjan still checks the product.
-        if (!r.takeout_at && replJson(r.spare_issue_items).length) return 'takeout';
+        // Spare Check now also takes the used / received-back count (Takeout step removed 2026-12-21).
         if (!r.spare_check_at) return 'sparecheck';
       }
     }
@@ -13209,7 +13512,7 @@ function replTask(r, doersMap) {
   if (!step) return null;
   const base = {
     diary: r.created_at, check: r.diary_at || r.created_at, category: r.check_at, warranty: r.category_at, assign: r.warranty_at,
-    spareissue: r.assigned_at, repair: r.spare_issue_at || r.assigned_at, takeout: r.repaired_at, sparecheck: r.takeout_at || r.repaired_at,
+    spareissue: r.assigned_at, repair: r.spare_issue_at || r.assigned_at, sparecheck: r.takeout_at || r.repaired_at,
     exchange: r.category_at,
     inform: r.spare_check_at || r.repaired_at || r.exchange_at || r.warranty_at,
     bin: r.category_at, cn: r.bin_at || r.category_at, cnsend: r.cn_at, goodscheck: r.cn_sent_at,
@@ -13221,9 +13524,8 @@ function replTask(r, doersMap) {
   let doers = doersMap[step.n] || [];
   // Repair belongs to the mechanic it was handed to, Handover to the delivery person.
   if (stage === 'repair' && r.mechanic_user_id) doers = [{ id: r.mechanic_user_id, name: r.mechanic_name || '' }];
-  if (stage === 'handover' && r.delivery_user_id) doers = [{ id: r.delivery_user_id, name: r.delivery_name || '' }];
-  // Takeout: the mechanic (returns the spares) or the step's own doers.
-  if (stage === 'takeout' && r.mechanic_user_id && !doers.some(d => Number(d.id) === Number(r.mechanic_user_id))) doers = [{ id: r.mechanic_user_id, name: r.mechanic_name || '' }, ...doers];
+  // Handover: the step's doers (Shalu, client 2026-12-21) + the delivery person Priyanka named.
+  if (stage === 'handover' && r.delivery_user_id && !doers.some(d => Number(d.id) === Number(r.delivery_user_id))) doers = [...doers, { id: r.delivery_user_id, name: r.delivery_name || '' }];
   return { key: stage, n: step.n, no: step.no, label: step.label, planned: replAddHours(base, hours), since: base ? String(base).slice(0, 19) : '', doers, doer: step.doer,
     returning: (stage === 'handover' || stage === 'deliveryassign') && (r.ours === 'No' || (r.warranty === 'Out of Warranty' && r.customer_agreed === 'No')) };
 }
@@ -13462,10 +13764,10 @@ app.put('/api/replacement-fms/:id/action/:action', requireAuth, async (req, res)
     const stage = replStage(r);
     const need = key => {
       if (stage !== key) { fail('This step is not pending any more — please refresh'); return false; }
-      const isMech = (key === 'repair' || key === 'takeout') && Number(r.mechanic_user_id) === Number(uid);
-      // Handover: only the delivery person Priyanka named (or admin).
+      const isMech = key === 'repair' && Number(r.mechanic_user_id) === Number(uid);
+      // Handover: the delivery person Priyanka named, the Handover step doers (Shalu), or admin.
       if (key === 'handover' && r.delivery_user_id) {
-        if (acc.isAdmin || Number(r.delivery_user_id) === Number(uid)) return true;
+        if (acc.isAdmin || Number(r.delivery_user_id) === Number(uid) || acc.mySteps.has(REPL_N.handover)) return true;
         fail(`Ye delivery ${r.delivery_name || 'kisi aur'} ko di gayi hai — wahi OTP se handover karenge`, 403); return false;
       }
       if (acc.mySteps.has(REPL_N[key]) || isMech) return true;
@@ -13553,9 +13855,24 @@ app.put('/api/replacement-fms/:id/action/:action', requireAuth, async (req, res)
       await logReplEvent(r.id, 'takeout', `${rows.map(x => `${x.item}: lagaye ${x.used}, wapas ${x.returned}`).join(' · ')}${remark ? ' · ' + remark : ''}`, uid);
     } else if (action === 'sparecheck') {
       if (!need('sparecheck')) return;
+      // Spare received back (was the separate Takeout step): per issued spare — lagaye + wapas = diye.
+      const issued = r.takeout_at ? [] : replJson(r.spare_issue_items);
+      const given = Array.isArray(b.items) ? b.items : [];
+      const backRows = [];
+      for (const [i, x] of issued.entries()) {
+        const g = given[i] || {};
+        const used = Number(g.used), ret = Number(g.returned);
+        if (g.used === '' || g.used == null || g.returned === '' || g.returned == null || !(used >= 0) || !(ret >= 0)) return fail(`${x.item}: kitne lagaye aur kitne wapas aaye — dono likhein`);
+        if (used + ret !== Number(x.qty)) return fail(`${x.item}: ${x.qty} diye the — lagaye (${used}) + wapas (${ret}) = ${x.qty} hona chahiye`);
+        backRows.push({ item: x.item, qty: Number(x.qty), used, returned: ret });
+      }
       if (!['OK', 'Short'].includes(b.status)) return fail('Wapas aaye spare / product check karke batayein — sab mila ya short?');
       const remark = t(b.remark);
       if (b.status === 'Short' && !remark) return fail('Kya short hai — remark likhein');
+      if (backRows.length) {
+        await db.query('UPDATE replacements SET takeout_items=?, takeout_at=NOW(), takeout_by=? WHERE id=?', [JSON.stringify(backRows), uid, r.id]);
+        await logReplEvent(r.id, 'takeout', `Spare received back: ${backRows.map(x => `${x.item}: lagaye ${x.used}, wapas ${x.returned}`).join(' · ')}`, uid);
+      }
       // Out of warranty (customer agreed to pay): Service charge + Spare part amount, like Complaint FMS In/Out (client 2026-12-18).
       const ow = r.warranty === 'Out of Warranty' && r.customer_agreed === 'Yes';
       const amt = v => (v === '' || v == null ? NaN : Number(v));
@@ -13658,8 +13975,9 @@ app.put('/api/replacement-fms/:id/action/:action', requireAuth, async (req, res)
           if (ins.affectedRows) await db.query('UPDATE ajanta_stock_items SET current_stock = current_stock + ? WHERE item_code = ?', [x.qty, x.stock.item_code]);
           saved.push({ item: `${x.stock.item_code} — ${x.stock.description}`, qty: x.qty, to: 'IMS' });
         } else {
-          await db.query(`INSERT INTO vendor_bin (item, qty, source, repl_id, ref_code, party, remark, added_by, added_by_name) VALUES (?,?,?,?,?,?,?,?,?)`,
-            [x.item, x.qty, 'repl', r.id, replCodeLabel(r), r.party_name || '', t(b.remark) || null, uid, (me && me.name) || '']);
+          const vbVendor = (await vendorBinResolveVendors([x.item]))[String(x.item).trim()] || null;
+          await db.query(`INSERT INTO vendor_bin (item, qty, source, repl_id, ref_code, party, remark, added_by, added_by_name, vendor) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+            [x.item, x.qty, 'repl', r.id, replCodeLabel(r), r.party_name || '', t(b.remark) || null, uid, (me && me.name) || '', vbVendor]);
           saved.push({ item: x.item, qty: x.qty, to: 'Vendor Bin' });
         }
       }
@@ -21380,7 +21698,7 @@ async function collectTable() {
 const collectKey = b => `${String(b.party).trim().toLowerCase()}|${String(b.billRef).trim()}`.slice(0, 191);
 // Party name (Tally / O2D) → its Dealer Master row ({counter_name, owner_name, phone}) or null.
 async function dealerResolver() {
-  const [dealers] = await withDealerTables(async () => { await ensureDealerDetailCols(); return db.query("SELECT counter_name, owner_name, phone, tally_name FROM o2d_dealers"); });
+  const [dealers] = await withDealerTables(async () => { await ensureDealerDetailCols(); return db.query("SELECT counter_name, owner_name, phone, tally_name, salesman_user_id, salesman_name FROM o2d_dealers"); });
   const alias = await getDealerAliasMap();
   const byKey = Object.fromEntries(dealers.map(d => [d.counter_name.trim().toLowerCase(), d]));
   dealers.filter(d => d.tally_name).forEach(d => { byKey[d.tally_name.trim().toLowerCase()] = d; });
@@ -21516,7 +21834,9 @@ async function collectBills() {
   out.length = 0;
   Object.values(byParty).forEach(list => out.push(...list));
   const pending = {};
-  appPays.filter(p => !p.inTally).forEach(p => { const k = p.party.trim().toLowerCase(); pending[k] = (pending[k] || 0) + p.amount; });
+  // A cheque never lowers the outstanding — only Tally does, once the receipt is entered there (client 2026-12-21:
+  // "cheque dalne pe outstanding kam nahi honi chahiye … just show ki cheque aaya hai").
+  appPays.filter(p => !p.inTally && !/cheque/i.test(p.mode || '')).forEach(p => { const k = p.party.trim().toLowerCase(); pending[k] = (pending[k] || 0) + p.amount; });
   const parties = {};
   Object.entries(byParty).forEach(([k, list]) => {
     const billSum = list.reduce((a, b) => a + Math.max(b.amount, 0), 0);
@@ -21551,6 +21871,8 @@ async function collectSendReminders() {
   const { bills, lastSynced } = await collectBills();
   // Stale Tally data would remind dealers who already paid — skip until the sync runs again.
   if (!lastSynced || Date.now() - new Date(lastSynced).getTime() > 2 * 86400000) { console.warn('Payment reminders skipped — Tally sync is older than 2 days:', lastSynced); return -1; }
+  try { const open = bills.filter(b => b.amount > 0); await collectAttachSalesmen(open); await collectEscSync(open); }
+  catch (e) { console.error('collect escalations:', e.message); }
   const due = bills.filter(b => b.days >= COLLECT_STEPS.msg15.from && b.days <= COLLECT_STEPS.msg15.to && b.amount > 0 && b.phone);
   if (!due.length) return 0;
   const [done] = await db.query("SELECT bill_key FROM collect_actions WHERE step='msg15' AND bill_key IN (?)", [due.map(b => b.key)]);
@@ -21572,6 +21894,136 @@ async function collectSendReminders() {
   waKick();
   return groups.length;
 }
+// Salesman (+ O2D payment terms) of each unpaid bill: the Dealer Master salesman (client 2026-12-21), else the
+// party's latest O2D "Order By" matched to a user like MECA (Payment Follow-up filter, client 2026-11-05).
+// Sets b.salesman (name) and b.salesmanId (user id, when known).
+async function collectAttachSalesmen(open) {
+  try {
+    const [orders, resolve] = await Promise.all([getO2dOrders(), mecaOrderByResolver()]);
+    const lastBy = {};
+    orders.forEach(o => { const k = String(o.counterName || '').trim().toLowerCase(); if (k && o.orderBy && (!lastBy[k] || String(o.timestamp) > lastBy[k].t)) lastBy[k] = { t: String(o.timestamp), by: o.orderBy }; });
+    const [us] = await db.query('SELECT id, name FROM users');
+    const uName = Object.fromEntries(us.map(u => [u.id, u.name]));
+    // Tally name ≠ O2D counter name (client 2026-11-17: "Arihant Electricals,Chandpole" showed as Accounts) —
+    // use the dealer's Tally-name link, else the name before the comma when exactly one O2D counter has it.
+    const [dl] = await db.query('SELECT counter_name, tally_name FROM o2d_dealers').catch(() => [[]]);
+    const viaTally = {};
+    dl.forEach(d => { if (d.tally_name && d.counter_name) viaTally[d.tally_name.trim().toLowerCase()] = d.counter_name.trim().toLowerCase(); });
+    const lastFor = party => {
+      const k = party.trim().toLowerCase();
+      if (lastBy[k]) return lastBy[k];
+      if (viaTally[k] && lastBy[viaTally[k]]) return lastBy[viaTally[k]];
+      const head = k.split(',')[0].trim();
+      if (head && head !== k && lastBy[head] && dl.filter(d => String(d.counter_name || '').trim().toLowerCase() === head).length <= 1) return lastBy[head];
+      return null;
+    };
+    open.forEach(b => { const l = lastFor(b.party); if (!l) return; const uid = resolve(l.by);
+      b.salesman = typeof uid === 'number' ? (uName[uid] || l.by) : String(l.by).trim();
+      if (typeof uid === 'number') b.salesmanId = uid; });
+    // O2D payment terms of the bill ("7 days ki baat", client 2026-11-05) — the O2D order with this bill no.
+    const termsBy = {};
+    orders.forEach(o => { const bn = String(o.billNo || '').trim(); if (bn && o.paymentTerms != null && String(o.paymentTerms).trim()) termsBy[bn] = String(o.paymentTerms).trim(); });
+    open.forEach(b => { const t = termsBy[String(b.billRef || '').trim()]; if (!t) return; b.o2dTerms = t; b.termDays = parseCreditDays(t); });
+  } catch (e) { console.error('collection salesman:', e.message); }
+  // Salesman set on the party in Dealer Master wins (client 2026-12-21).
+  try {
+    const find = await dealerResolver();
+    open.forEach(b => { const d = find(b.party); if (d && d.salesman_user_id) { b.salesman = d.salesman_name || b.salesman; b.salesmanId = Number(d.salesman_user_id); } });
+  } catch (e) { console.error('collection dealer salesman:', e.message); }
+}
+
+// ── Overdue escalation (client 2026-12-21: "bill 30 days se due ho jaye to sales person ke dashboard mai task,
+// 45 days pe Priyanka ji, 60 days pe Ajay sir"). One task per party, sized by its oldest unpaid bill:
+// 30–44 days → the party's salesman (Priyanka when no salesman is known), 45–59 → Priyanka, 60+ → Ajay.
+// collect_escalations is rebuilt from the bills whenever Payment Follow-up works them out (page open, morning
+// cron); the Dashboard only reads the table. A logged call hides the task till its follow-up date; moving up a
+// level brings it straight back for the new person.
+const COLLECT_ESC_LEVELS = [{ level: 60, from: 60 }, { level: 45, from: 45 }, { level: 30, from: 30 }];
+let _collectEscOk = false, _collectEscSyncAt = 0;
+async function collectEscTable() {
+  if (_collectEscOk) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS collect_escalations (
+    party_key VARCHAR(191) PRIMARY KEY, party VARCHAR(255) NOT NULL, level INT NOT NULL, assignee_user_id INT, assignee_name VARCHAR(150),
+    salesman_name VARCHAR(150), amount DECIMAL(14,2) NOT NULL DEFAULT 0, max_days INT NOT NULL DEFAULT 0, bills_json TEXT, phone VARCHAR(50),
+    call_outcome VARCHAR(60), call_remark VARCHAR(500), call_at DATETIME, call_by INT, next_date DATE,
+    synced_at DATETIME DEFAULT CURRENT_TIMESTAMP, KEY (assignee_user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  _collectEscOk = true;
+}
+// Priyanka (45 days) / Ajay (60 days): app_settings collect_esc_45_user / collect_esc_60_user, else the
+// active user whose name starts with that name.
+async function collectEscPeople() {
+  const [us] = await db.query('SELECT id, name FROM users WHERE is_active=1');
+  const pick = async (key, prefix) => {
+    const id = Number(await getAppSetting(key));
+    const u = (id && us.find(x => Number(x.id) === id)) || us.find(x => new RegExp('^' + prefix + '\\b', 'i').test(String(x.name || '').trim()));
+    return u ? { id: Number(u.id), name: u.name } : null;
+  };
+  return { p45: await pick('collect_esc_45_user', 'Priyanka'), p60: await pick('collect_esc_60_user', 'Ajay'), byId: Object.fromEntries(us.map(u => [Number(u.id), u.name])) };
+}
+async function collectEscSync(open) {
+  _collectEscSyncAt = Date.now();
+  await collectEscTable();
+  const people = await collectEscPeople();
+  const byParty = {};
+  open.filter(b => b.amount > 0 && b.days >= 30).forEach(b => (byParty[b.party.trim().toLowerCase()] = byParty[b.party.trim().toLowerCase()] || []).push(b));
+  const [cur] = await db.query('SELECT party_key, level, assignee_user_id FROM collect_escalations');
+  const curBy = Object.fromEntries(cur.map(r => [r.party_key, r]));
+  const keep = [];
+  for (const [k, list] of Object.entries(byParty)) {
+    const maxDays = Math.max(...list.map(b => b.days));
+    const level = COLLECT_ESC_LEVELS.find(l => maxDays >= l.from).level;
+    const f = list.find(b => b.salesmanId) || list[0];
+    let who = level === 60 ? people.p60 : level === 45 ? people.p45
+      : (f.salesmanId && people.byId[f.salesmanId] ? { id: f.salesmanId, name: people.byId[f.salesmanId] } : people.p45);
+    if (!who) continue;
+    const amount = Math.round(list.reduce((a, b) => a + b.amount, 0) * 100) / 100;
+    const bills = list.sort((a, b) => b.days - a.days).slice(0, 30).map(b => ({ billRef: b.billRef, billDate: b.billDate, amount: b.amount, days: b.days }));
+    const pk = k.slice(0, 191);
+    keep.push(pk);
+    const old = curBy[pk];
+    // Moved up a level / to someone else → shows at once for the new person.
+    const moved = old && (Number(old.level) !== level || Number(old.assignee_user_id) !== who.id);
+    await db.query(`INSERT INTO collect_escalations (party_key, party, level, assignee_user_id, assignee_name, salesman_name, amount, max_days, bills_json, phone, synced_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE party=VALUES(party), level=VALUES(level), assignee_user_id=VALUES(assignee_user_id),
+        assignee_name=VALUES(assignee_name), salesman_name=VALUES(salesman_name), amount=VALUES(amount), max_days=VALUES(max_days), bills_json=VALUES(bills_json),
+        phone=VALUES(phone), synced_at=NOW()${moved ? ', next_date=NULL' : ''}`,
+      [pk, f.party.slice(0, 255), level, who.id, String(who.name).slice(0, 150), String(f.salesman || '').slice(0, 150) || null, amount, maxDays, JSON.stringify(bills), f.phone || null]);
+  }
+  // Paid / no longer 30+ days → off everyone's Dashboard.
+  if (keep.length) await db.query('DELETE FROM collect_escalations WHERE party_key NOT IN (?)', [keep]);
+  else await db.query('DELETE FROM collect_escalations');
+  return keep.length;
+}
+// The signed-in user's open escalation tasks (Dashboard). DB only.
+async function collectEscMine(uid) {
+  await collectEscTable();
+  const [rows] = await db.query(`SELECT party_key, party, level, assignee_name, salesman_name, amount, max_days, bills_json, phone, call_outcome, call_remark,
+      DATE_FORMAT(call_at,'%Y-%m-%d %H:%i:%s') AS call_at, DATE_FORMAT(next_date,'%Y-%m-%d') AS next_date, DATE_FORMAT(synced_at,'%Y-%m-%d %H:%i:%s') AS synced_at
+    FROM collect_escalations WHERE assignee_user_id=? AND (next_date IS NULL OR next_date<=CURDATE()) ORDER BY max_days DESC`, [uid]);
+  return rows.map(r => ({ key: r.party_key, party: r.party, level: Number(r.level), assignee: r.assignee_name || '', salesman: r.salesman_name || '',
+    amount: Number(r.amount) || 0, maxDays: Number(r.max_days) || 0, bills: (() => { try { return JSON.parse(r.bills_json || '[]'); } catch (e) { return []; } })(),
+    phone: r.phone || '', callOutcome: r.call_outcome || '', callRemark: r.call_remark || '', callAt: r.call_at || '', nextDate: r.next_date || '', syncedAt: r.synced_at || '' }));
+}
+app.post('/api/collection-esc/:key/call', requireAuth, async (req, res) => {
+  try {
+    await collectEscTable();
+    const key = String(req.params.key || '').slice(0, 191);
+    const [[r]] = await db.query('SELECT assignee_user_id FROM collect_escalations WHERE party_key=?', [key]);
+    if (!r) return res.status(404).json({ error: 'Ye task ab nahi hai (payment aa gaya ya refresh karein)' });
+    if (Number(r.assignee_user_id) !== Number(req.session.userId) && req.session.role !== 'admin') return res.status(403).json({ error: 'Ye task kisi aur ka hai' });
+    const b = req.body || {};
+    const outcome = String(b.outcome || '').trim().slice(0, 60);
+    if (!outcome) return res.status(400).json({ error: 'Call ka result chunein' });
+    const next = String(b.nextDate || '').trim();
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(next)) return res.status(400).json({ error: 'Agli follow-up date chunein' });
+    const [[ok]] = await db.query('SELECT ? > CURDATE() AS future, ? <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) AS near', [next, next]);
+    if (!ok.future) return res.status(400).json({ error: 'Follow-up date aaj ke baad ki honi chahiye' });
+    if (!ok.near) return res.status(400).json({ error: 'Follow-up date 30 din ke andar rakhein' });
+    await db.query('UPDATE collect_escalations SET call_outcome=?, call_remark=?, call_at=NOW(), call_by=?, next_date=? WHERE party_key=?',
+      [outcome, String(b.remark || '').trim().slice(0, 500) || null, req.session.userId, next, key]);
+    res.json({ success: true });
+  } catch (err) { sendServerError(res, err); }
+});
 async function collectAccess(req, res) {
   if (req.method === 'GET' && req.session.role === 'pc') return true; // PC Follow-up reads the pending payments
   if (await hasPageGrant(req, 'collection')) return true;
@@ -21633,33 +22085,12 @@ app.get('/api/collection-followup', requireAuth, async (req, res) => {
     const open = bills.filter(b => b.amount > 0);
     const keys = new Set(open.map(b => b.party.toLowerCase()));
     await ensureCollectTermTable();
-    // Salesman of each party = its latest O2D "Order By", matched to a user like MECA (Payment Follow-up filter, client 2026-11-05).
-    try {
-      const [orders, resolve] = await Promise.all([getO2dOrders(), mecaOrderByResolver()]);
-      const lastBy = {};
-      orders.forEach(o => { const k = String(o.counterName || '').trim().toLowerCase(); if (k && o.orderBy && (!lastBy[k] || String(o.timestamp) > lastBy[k].t)) lastBy[k] = { t: String(o.timestamp), by: o.orderBy }; });
-      const [us] = await db.query('SELECT id, name FROM users');
-      const uName = Object.fromEntries(us.map(u => [u.id, u.name]));
-      // Tally name ≠ O2D counter name (client 2026-11-17: "Arihant Electricals,Chandpole" showed as Accounts) —
-      // use the dealer's Tally-name link, else the name before the comma when exactly one O2D counter has it.
-      const [dl] = await db.query('SELECT counter_name, tally_name FROM o2d_dealers').catch(() => [[]]);
-      const viaTally = {};
-      dl.forEach(d => { if (d.tally_name && d.counter_name) viaTally[d.tally_name.trim().toLowerCase()] = d.counter_name.trim().toLowerCase(); });
-      const lastFor = party => {
-        const k = party.trim().toLowerCase();
-        if (lastBy[k]) return lastBy[k];
-        if (viaTally[k] && lastBy[viaTally[k]]) return lastBy[viaTally[k]];
-        const head = k.split(',')[0].trim();
-        if (head && head !== k && lastBy[head] && dl.filter(d => String(d.counter_name || '').trim().toLowerCase() === head).length <= 1) return lastBy[head];
-        return null;
-      };
-      open.forEach(b => { const l = lastFor(b.party); if (!l) return; const uid = resolve(l.by);
-        b.salesman = typeof uid === 'number' ? (uName[uid] || l.by) : String(l.by).trim(); });
-      // O2D payment terms of the bill ("7 days ki baat", client 2026-11-05) — the O2D order with this bill no.
-      const termsBy = {};
-      orders.forEach(o => { const bn = String(o.billNo || '').trim(); if (bn && o.paymentTerms != null && String(o.paymentTerms).trim()) termsBy[bn] = String(o.paymentTerms).trim(); });
-      open.forEach(b => { const t = termsBy[String(b.billRef || '').trim()]; if (!t) return; b.o2dTerms = t; b.termDays = parseCreditDays(t); });
-    } catch (e) { console.error('collection salesman:', e.message); }
+    await collectAttachSalesmen(open);
+    // 30 / 45 / 60-day overdue tasks (client 2026-12-21) — the bills are already worked out here, so the
+    // Dashboard list is refreshed from them (at most every 10 minutes) instead of a second Tally read.
+    if (!req.colViewOnly && lastSynced && Date.now() - new Date(lastSynced).getTime() <= 2 * 86400000 && Date.now() - _collectEscSyncAt > 10 * 60 * 1000) {
+      vercelWaitUntil(collectEscSync(open).catch(e => console.error('collect escalations:', e.message)));
+    }
     // Payment days set by admin on a bill override the O2D terms (client 2026-11-05: "days update ka option, only admin").
     const [ovr] = await db.query('SELECT bill_key, term_days FROM collect_bill_terms').catch(() => [[]]);
     const ovrBy = Object.fromEntries(ovr.map(o => [o.bill_key, Number(o.term_days)]));
@@ -21976,7 +22407,9 @@ app.get('/api/delivery-dues/mine', requireAuth, async (req, res) => {
     let where = "AND dd.status<>'paid' AND DATE_ADD(d.delivered_on, INTERVAL dd.terms_days DAY) <= CURDATE() AND (dd.call_at IS NULL OR dd.call_at < CURDATE())";
     const params = [];
     if (!all) { where += coll ? ' AND (dd.salesman_user_id=? OR dd.salesman_user_id IS NULL)' : ' AND dd.salesman_user_id=?'; params.push(uid); }
-    res.json({ items: await ddList(where, params), canOpen: coll });
+    // 30 / 45 / 60-day overdue party tasks assigned to this user (client 2026-12-21).
+    const esc = await collectEscMine(uid).catch(e => { console.error('collect escalations (mine):', e.message); return []; });
+    res.json({ items: await ddList(where, params), canOpen: coll, esc });
   } catch (err) { sendServerError(res, err); }
 });
 const DD_OUTCOMES = ['Payment ka promise kiya', 'Payment bhej diya (check karna hai)', 'Phone nahi uthaya', 'Baad me call karna hai', 'Dispute / issue hai'];
