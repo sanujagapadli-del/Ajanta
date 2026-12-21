@@ -20086,6 +20086,24 @@ app.post('/api/checklist-master/stop', requireAuth, requireChecklistManager, asy
     res.json({ success: true, deleted: r.affectedRows });
   } catch (err) { sendServerError(res, err); }
 });
+// Bulk delete (client, 2026-12-21): tick several checklists on Checklist Master.
+// mode 'pending' = like Stop (future not-done days); 'all' = every day incl. history.
+app.post('/api/checklist-master/bulk-delete', requireAuth, requireChecklistManager, async (req, res) => {
+  try {
+    const { keys, mode } = req.body || {};
+    const list = (Array.isArray(keys) ? keys : []).filter(k => k && Number(k.assignedTo));
+    if (!list.length) return res.status(400).json({ error: 'Koi checklist select nahi' });
+    if (list.length > 500) return res.status(400).json({ error: 'Ek baar me 500 tak' });
+    const extra = mode === 'all' ? '' : ` AND status<>'completed' AND due_date >= CURDATE()`;
+    let deleted = 0;
+    for (let i = 0; i < list.length; i += 50) {
+      const part = list.slice(i, i + 50);
+      const [r] = await db.query(`DELETE FROM checklist_tasks WHERE (${part.map(() => `(${CL_KEY_WHERE})`).join(' OR ')})${extra}`, part.flatMap(clKeyParams));
+      deleted += r.affectedRows;
+    }
+    res.json({ success: true, deleted });
+  } catch (err) { sendServerError(res, err); }
+});
 
 // ══════════════════════════════════════════════════════
 // OWS — weekly product-wise sales (client, 2026-10-14). Billed O2D lines

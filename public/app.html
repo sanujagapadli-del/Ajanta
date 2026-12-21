@@ -2739,6 +2739,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
         <input id="clmSearch" placeholder="🔍 Search task…" oninput="renderChecklistMaster()" style="padding:9px 12px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px;min-width:180px"/>
         <select id="clmDoer" onchange="renderChecklistMaster()" style="padding:9px 10px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px"><option value="">All employees</option></select>
         <select id="clmShow" onchange="renderChecklistMaster()" style="padding:9px 10px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:13px"><option value="active">Running</option><option value="all">All (incl. finished)</option></select>
+        <button id="clmBulkBtn" class="btn btn-outline" style="display:none;color:var(--color-danger);border-color:var(--color-danger)" onclick="openClmBulkDelete()">🗑 Delete selected</button>
         <button class="btn btn-outline" onclick="exportChecklistMaster()">⬇ Excel</button>
         <button class="btn btn-primary" onclick="openChecklist()">+ New Checklist</button>
       </div>
@@ -22083,6 +22084,7 @@ function renderPurchaseDetailBody(o) {
 // CHECKLIST MASTER (client, 2026-10-14)
 // ══════════════════════════════════════════════════════
 let clmData = [];
+const clmSel = new Set(); // bulk delete: selected checklist keys (JSON of clmKey)
 const CLM_FREQ = { daily: 'Daily', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly', '': 'One time' };
 async function loadChecklistMaster() {
   const wrap = document.getElementById('clmWrap');
@@ -22090,6 +22092,7 @@ async function loadChecklistMaster() {
   const r = await api('/api/checklist-master');
   if (!Array.isArray(r)) { wrap.innerHTML = `<div class="empty">⚠️ ${esc(r.error || 'Failed')}</div>`; return; }
   clmData = r;
+  clmSel.clear();
   const sel = document.getElementById('clmDoer'), cur = sel.value;
   const doers = [...new Map(r.map(x => [x.assignedTo, x.doerName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   sel.innerHTML = '<option value="">All employees</option>' + doers.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
@@ -22106,9 +22109,11 @@ function clmFiltered() {
 function renderChecklistMaster() {
   const rows = clmFiltered();
   window._clmRows = rows;
+  const allSel = rows.length && rows.every(x => clmSel.has(clmSelKey(x)));
   document.getElementById('clmWrap').innerHTML = rows.length ? `<table style="font-size:12.5px">
-    <thead><tr><th>Employee</th><th>Checklist</th><th>Frequency</th><th>From – To</th><th>Done</th><th>Missed</th><th>Next due</th><th>Last done</th><th></th></tr></thead><tbody>
+    <thead><tr><th style="width:28px"><input type="checkbox" title="Sab select" ${allSel ? 'checked' : ''} onchange="clmSelectAll(this.checked)"/></th><th>Employee</th><th>Checklist</th><th>Frequency</th><th>From – To</th><th>Done</th><th>Missed</th><th>Next due</th><th>Last done</th><th></th></tr></thead><tbody>
     ${rows.map((x, i) => `<tr>
+      <td><input type="checkbox" ${clmSel.has(clmSelKey(x)) ? 'checked' : ''} onchange="clmToggle(${i},this.checked)"/></td>
       <td style="white-space:nowrap"><b>${esc(x.doerName)}</b><div style="font-size:11px;color:var(--gray-500)">${esc(x.department)}</div></td>
       <td style="min-width:220px">${x.title ? `<b>${esc(x.title)}</b><div style="font-size:12px;color:var(--gray-600)">${esc(x.description)}</div>` : esc(x.description)}${x.assignedByName ? `<div style="font-size:11px;color:var(--gray-400)">by ${esc(x.assignedByName)}</div>` : ''}</td>
       <td>${esc(CLM_FREQ[x.frequency] || x.frequency)}</td>
@@ -22120,6 +22125,52 @@ function renderChecklistMaster() {
       <td style="white-space:nowrap">${x.upcoming ? `<button class="btn btn-outline btn-sm" onclick="openClmEdit(${i})">✏️ Edit</button> <button class="btn btn-outline btn-sm" style="color:var(--color-danger)" onclick="stopClm(${i})">⏹ Stop</button>` : ''}</td>
     </tr>`).join('')}</tbody></table>
     <div style="font-size:12px;color:var(--gray-400);padding:10px 4px">${rows.length} checklist${rows.length === 1 ? '' : 's'}</div>` : '<div class="empty">Koi checklist nahi</div>';
+  clmBulkBtnUpdate();
+}
+const clmSelKey = x => JSON.stringify(clmKey(x));
+function clmBulkBtnUpdate() {
+  const b = document.getElementById('clmBulkBtn');
+  b.style.display = clmSel.size ? '' : 'none';
+  b.textContent = `🗑 Delete selected (${clmSel.size})`;
+}
+function clmToggle(i, on) {
+  const k = clmSelKey(window._clmRows[i]);
+  if (on) clmSel.add(k); else clmSel.delete(k);
+  clmBulkBtnUpdate();
+}
+function clmSelectAll(on) {
+  for (const x of window._clmRows || []) { const k = clmSelKey(x); if (on) clmSel.add(k); else clmSel.delete(k); }
+  renderChecklistMaster();
+}
+function openClmBulkDelete() {
+  const picked = clmData.filter(x => clmSel.has(clmSelKey(x)));
+  if (!picked.length) return;
+  let m = document.getElementById('clmBulkModal');
+  if (!m) { m = document.createElement('div'); m.className = 'modal-overlay'; m.id = 'clmBulkModal'; document.body.appendChild(m); }
+  const upcoming = picked.reduce((s, x) => s + x.upcoming, 0), total = picked.reduce((s, x) => s + x.total, 0);
+  m.innerHTML = `<div class="modal" style="max-width:520px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px"><h3 style="margin:0">🗑 ${picked.length} checklist delete karein</h3>
+      <button class="modal-close-x modal-close" onclick="closeModal('clmBulkModal')" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
+    <div style="max-height:180px;overflow:auto;font-size:12.5px;border:1px solid var(--gray-200);border-radius:10px;padding:8px 10px;margin-bottom:12px">
+      ${picked.map(x => `<div style="padding:2px 0"><b>${esc(x.doerName)}</b> — ${esc(x.title || x.description)}</div>`).join('')}</div>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;cursor:pointer"><input type="radio" name="clmBulkMode" value="pending" checked style="margin-top:3px"/>
+      <span><b>Sirf aage ke pending din</b> (${upcoming} din)<div style="font-size:12px;color:var(--gray-500)">Stop jaisa — ho chuke / missed din record me rahenge</div></span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;cursor:pointer"><input type="radio" name="clmBulkMode" value="all" style="margin-top:3px"/>
+      <span><b style="color:var(--color-danger)">Poori checklist — sab din</b> (${total} din)<div style="font-size:12px;color:var(--gray-500)">Done / missed history bhi hat jayegi, wapas nahi aayegi</div></span></label>
+    <button class="btn btn-primary" style="width:100%;justify-content:center;background:var(--color-danger);border-color:var(--color-danger)" onclick="doClmBulkDelete(this)">🗑 Delete</button></div>`;
+  m.classList.add('open');
+}
+async function doClmBulkDelete(btn) {
+  const mode = (document.querySelector('input[name="clmBulkMode"]:checked') || {}).value || 'pending';
+  const keys = clmData.filter(x => clmSel.has(clmSelKey(x))).map(clmKey);
+  if (mode === 'all' && !await uiConfirm(`${keys.length} checklist poori hata dein?\n\nDone / missed history bhi delete ho jayegi.`)) return;
+  const restore = btnLoading(btn, 'Deleting…');
+  const r = await api('/api/checklist-master/bulk-delete', 'POST', { keys, mode });
+  restore();
+  if (r.error) { showToast(r.error, 'error'); return; }
+  closeModal('clmBulkModal');
+  showToast(`🗑 ${keys.length} checklist — ${r.deleted} din hata diye`);
+  loadChecklistMaster();
 }
 const clmKey = x => ({ assignedTo: x.assignedTo, title: x.title, description: x.description, frequency: x.frequency });
 async function openClmEdit(i) {
