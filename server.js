@@ -12862,6 +12862,17 @@ app.put('/api/cheque-fms/:id/action/:action', requireAuth, async (req, res) => {
         await db.query(`UPDATE cheques SET followup_count=followup_count+1, notice_sent=GREATEST(notice_sent,?),
           next_followup=COALESCE(?, DATE_ADD(CURDATE(), INTERVAL ${CHEQUE_FOLLOWUP_GAP_DAYS} DAY)) WHERE id=?`, [notice, nf, c.id]);
         await logChequeEvent(c.id, 'followup', `${remark}${notice ? ' · Notice sent' : ''}${reminded} · next ${nf || `in ${CHEQUE_FOLLOWUP_GAP_DAYS} days`}`, uid);
+      } else if (outcome === 'Re-deposit Cleared') {
+        // Client 2026-12-21: party se baat karke wahi cheque dobara lagaya aur clear ho gaya — one save closes it
+        // as Passed (no separate Deposit → Pass/Bounce round). The bounce stays in history.
+        const on = chequeYmd(b.clearedOn) || await chequeTodayYmd();
+        const [[okd]] = await db.query('SELECT ? <= CURDATE() AS past', [on]);
+        if (!okd.past) return fail('Clear hone ki date aaj ya pehle ki honi chahiye');
+        await db.query(`UPDATE cheques SET followup_count=followup_count+1, notice_sent=GREATEST(notice_sent,?), resolution='Re-deposit', resolution_remark=?, resolution_at=NOW(), resolution_by=?,
+          deposited_at=NOW(), deposited_on=?, deposited_by=?, deposit_count=deposit_count+1, clearance='Pass', clearance_at=NOW(), clearance_by=?,
+          next_followup=NULL, salesman_ack_at=COALESCE(salesman_ack_at,NOW()) WHERE id=?`, [notice, remark, uid, on, uid, uid, c.id]);
+        await logChequeEvent(c.id, 'resolved', `Dobara lagaya — clear ho gaya (${on}) · ${remark}`, uid);
+        await logChequeEvent(c.id, 'pass', 'Re-deposit cleared', uid);
       } else if (CHEQUE_RESOLUTIONS.includes(outcome)) {
         if (outcome === 'Re-deposit') {
           const nd = chequeYmd(b.redepositDate);

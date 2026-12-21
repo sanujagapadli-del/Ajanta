@@ -26174,10 +26174,12 @@ function chqTaskFormHtml(c, t) {
       ${L('Party ne kya kaha?', true)}<input id="${id}_remark" style="${CHQ_INPUT}"/>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px"><input type="checkbox" id="${id}_notice" ${c.noticeSent ? 'checked' : ''}/> Formal notice bhej diya</label>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px"><input type="checkbox" id="${id}_remind" ${c.partyMobile ? 'checked' : 'disabled'}/> Party ko WhatsApp reminder bhejo (payment baaki hai)${c.partyMobile ? ` — ${esc(c.partyMobile)}` : ' — <span style="color:var(--color-danger-text)">party mobile nahi hai (Edit details me daalein)</span>'}</label>
-      ${L('Outcome', true)}<select id="${id}_outcome" style="${CHQ_INPUT}" onchange="document.getElementById('${id}_nfw').style.display=this.value==='Next Followup'?'':'none';document.getElementById('${id}_rdw').style.display=this.value==='Re-deposit'?'':'none'">
-        <option>Next Followup</option><option>Payment Received</option><option value="Re-deposit">Re-deposit same cheque</option><option>New Cheque</option><option>Written Off</option></select>
+      ${L('Outcome', true)}<select id="${id}_outcome" style="${CHQ_INPUT}" onchange="document.getElementById('${id}_nfw').style.display=this.value==='Next Followup'?'':'none';document.getElementById('${id}_rdw').style.display=this.value==='Re-deposit'?'':'none';document.getElementById('${id}_clw').style.display=this.value==='Re-deposit Cleared'?'':'none'">
+        <option>Next Followup</option><option value="Re-deposit Cleared">✅ Dobara lagaya — Clear ho gaya (complete)</option><option>Payment Received</option><option value="Re-deposit">Re-deposit same cheque (abhi lagana hai)</option><option>New Cheque</option><option>Written Off</option></select>
       <div id="${id}_nfw">${L('Next Follow-up Date')}<input id="${id}_nf" type="date" min="${chqToday}" placeholder="default +2 days" style="${CHQ_INPUT}"/></div>
       <div id="${id}_rdw" style="display:none">${L('Re-deposit Date', true)}<input id="${id}_rd" type="date" min="${chqToday}" style="${CHQ_INPUT}"/></div>
+      <div id="${id}_clw" style="display:none">${L('Kab clear hua', true)}<input id="${id}_cl" type="date" max="${chqToday}" value="${chqToday}" style="${CHQ_INPUT}"/>
+        <div style="font-size:11.5px;color:var(--gray-500);margin:-4px 0 10px">Save karte hi cheque ✅ Passed — follow-up band. Penalty / ledger ka kaam (agar baaki hai) upar wale box me alag se.</div></div>
       <div style="display:flex;gap:8px">${btn('Save Follow-up', 'followup')}</div>`;
   } else if (t.key === 'ack') {
     inner = `<div style="font-size:13px;margin-bottom:10px;color:var(--color-danger-text)">Party ka cheque bounce ho gaya — <b>${esc(c.bounceReason)}</b>. Party se turant baat karein.</div>
@@ -26276,7 +26278,7 @@ async function submitChequeAction(id, kind, btnEl, preset) {
     if (!g('clearance', 'reason')) { showToast('Bounce reason select karein', 'error'); return; }
   }
   else if (kind === 'penalty') body = { ledgerUpdated: g('penalty', 'ledger'), penaltyAmount: g('penalty', 'amt'), remark: g('penalty', 'remark') };
-  else if (kind === 'followup') body = { remark: g('followup', 'remark'), noticeSent: g('followup', 'notice'), remindParty: !!g('followup', 'remind'), outcome: g('followup', 'outcome'), nextFollowup: g('followup', 'nf'), redepositDate: g('followup', 'rd') };
+  else if (kind === 'followup') body = { remark: g('followup', 'remark'), noticeSent: g('followup', 'notice'), remindParty: !!g('followup', 'remind'), outcome: g('followup', 'outcome'), nextFollowup: g('followup', 'nf'), redepositDate: g('followup', 'rd'), clearedOn: g('followup', 'cl') };
   else if (kind === 'ack') body = { remark: g('ack', 'remark') };
 
   if (kind === 'pass' && !await uiConfirm(`${c.code}: cheque PASS mark karein?`)) return;
