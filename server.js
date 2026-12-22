@@ -12725,10 +12725,9 @@ function chequeTasks(c, doersMap, today) {
       const due = c.next_followup || bouncedOn || today;
       add('followup', due, { upcoming: due > today });
     }
-    if (!c.salesman_ack_at && c.salesman_user_id) {
-      tasks.push({ key: 'ack', n: 0, label: 'Cheque Bounced — inform party', tat: 'Immediately', planned: bouncedOn,
-        doers: [{ id: c.salesman_user_id, name: c.salesman_name || '' }] });
-    }
+    // No separate salesman "inform party" task any more (client 2026-12-22: "party ko inform karna, party paise daalti
+    // hai, cheque dobara lagta hai — bas"): informing the party is the follow-up itself. The bounce WhatsApp alert to
+    // the salesman still goes (sendChequeBounceAlerts).
   }
   return tasks;
 }
