@@ -26715,8 +26715,12 @@ function renderLeadQueue() {
   const q = (document.getElementById('leadSearch').value || '').trim().toLowerCase();
   const groups = LEAD_STEP_DEFS.map(sd => ({ key: sd.key, title: `${sd.n}. ${sd.label}`, items: [] }));
   const upcoming = [];
+  // Only the task's own doers (client 2026-12-22: "lead fms ke task sabke pass show ho rhe hai, uske user ke pass hi aane
+  // chahiye") — admins were treated as step 1–2 doers and step 2 saw every salesman's visit. Same rule as the Dashboard;
+  // the lead's detail still lets an admin / scheduler act (leadCanDo), and "All" lists every lead.
+  const mine = t => (t.doers || []).some(d => ME && Number(d.id) === Number(ME.id));
   leadData.filter(l => leadSearchMatch(l, q)).forEach(l => (l.tasks || []).forEach(t => {
-    if (!leadCanDo(t)) return;
+    if (!mine(t)) return;
     if (t.planned && t.planned > leadToday) { upcoming.push({ l, t }); return; }
     const g = groups.find(x => x.key === t.key);
     if (g) g.items.push({ l, t });
@@ -26737,7 +26741,7 @@ function renderLeadQueue() {
   const nonEmpty = groups.filter(g => g.items.length);
   let html = nonEmpty.length
     ? nonEmpty.map(g => `<div style="padding:14px 16px 4px;font-size:13px;font-weight:800;color:var(--gray-800)">${esc(g.title)} <span style="color:var(--gray-400);font-weight:600">(${g.items.length})</span></div>${table(g.items.sort((a, b) => String(a.t.planned).localeCompare(String(b.t.planned))))}`).join('')
-    : `<div class="empty">${leadMe.seeAll ? 'Aaj ke liye koi action pending nahi 🎉' : 'Aapke liye koi visit pending nahi. "+ New Lead" se nayi lead daalein.'}</div>`;
+    : `<div class="empty">Aapke liye aaj koi lead task pending nahi 🎉${leadMe.listAll ? ' — sabki leads "All Leads" tab me hain.' : ' "+ New Lead" se nayi lead daalein.'}</div>`;
   if (upcoming.length) {
     html += `<details style="padding:10px 16px"><summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--gray-500)">🗓 Upcoming (${upcoming.length}) — call / visit date abhi aage hai</summary>
       ${table(upcoming.sort((a, b) => String(a.t.planned).localeCompare(String(b.t.planned))))}</details>`;
