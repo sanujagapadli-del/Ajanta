@@ -21816,6 +21816,89 @@ async function submitPurchaseStepDoers() {
 }
 
 // Duplicate / wrong PO (client list 2026-11-18 #1): only an ERP PO with no material received; items go back to Generate PO.
+// ✏️ Edit PO (client 2026-12-22): qty / UOM / rate / HSN / GST, vendor details, terms, discount → new PDF.
+let _poEdit = null;
+async function openPoEdit(poNumber) {
+  vrlModal('poEditModal', `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">✏️ Edit ${esc(poNumber)}</h3>${smpModalX('poEditModal')}</div>
+    <div id="poEdBody"><div class="empty ui-skel" aria-busy="true">Loading…</div></div>`, 900);
+  const r = await api(`/api/purchase-fms/po/${encodeURIComponent(poNumber)}/erp`);
+  const body = document.getElementById('poEdBody');
+  if (!body) return;
+  if (r.error) { body.innerHTML = `<div class="empty">⚠️ ${esc(r.error)}</div>`; return; }
+  const po = _poEdit = r.po, v = po.vendor || {}, sh = po.shipping || {};
+  const IN = VRL_IN, L = t => `<label style="font-size:11.5px;font-weight:600;color:var(--gray-600)">${t}</label>`;
+  const inp = 'padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:6px;font-size:12.5px;width:100%;box-sizing:border-box';
+  body.innerHTML = `
+    <div style="font-size:13px;margin-bottom:8px">Vendor: <b>${esc(v.name || '')}</b> · PO date ${esc(fmtDateDMY(po.date))}
+      <div style="font-size:11.5px;color:var(--gray-500)">Vendor ya item galat hai to ye PO 🗑 Delete karke naya banao. Yahan qty / rate / GST / terms badlo — naya PDF banega.</div></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 10px">
+      <div>${L('Address')}<input id="poEdAddr" value="${esc(v.address || '')}" style="${IN}"/></div><div>${L('State')}<input id="poEdState" value="${esc(v.state || '')}" oninput="poEdRecalc()" style="${IN}"/></div>
+      <div>${L('GST No.')}<input id="poEdGst" value="${esc(v.gst || '')}" oninput="this.value=this.value.toUpperCase();poEdRecalc()" style="${IN}"/></div>
+      <div>${L('Contact person')}<input id="poEdContact" value="${esc(v.contact || '')}" style="${IN}"/></div><div>${L('Phone')}<input id="poEdPhone" value="${esc(v.phone || '')}" inputmode="tel" style="${IN}"/></div></div>
+    <div class="table-wrap" style="margin:6px 0 10px"><table style="font-size:12.5px;min-width:620px"><thead><tr><th>Item (indent)</th><th>Order qty</th><th>UOM</th><th>Rate (Rs.)</th><th>HSN</th><th>GST %</th><th style="text-align:right">Amount</th></tr></thead><tbody>
+      ${po.lines.map((l, i) => `<tr class="po-ed-line" data-i="${i}">
+        <td><b>${esc(l.productName)}</b><div style="font-size:11px;color:var(--gray-500)">${esc(l.indentNo)} · item ${esc(l.itemId)}${l.indentQty ? ' · indent qty ' + esc(l.indentQty) : ''}</div></td>
+        <td><input class="po-qty" type="number" min="0" step="any" value="${esc(l.qty)}" oninput="poEdRecalc()" style="${inp};width:80px"/></td>
+        <td><input class="po-uom" value="${esc(l.uom || '')}" style="${inp};width:60px"/></td>
+        <td><input class="po-rate" type="number" min="0" step="any" value="${esc(l.rate)}" oninput="poEdRecalc()" style="${inp};width:90px"/></td>
+        <td><input class="po-hsn" value="${esc(l.hsn || '')}" style="${inp};width:80px"/></td>
+        <td><input class="po-gst" type="number" min="0" max="28" value="${esc(l.gstPct)}" oninput="poEdRecalc()" style="${inp};width:60px"/></td>
+        <td class="po-amt" style="text-align:right;white-space:nowrap"></td></tr>`).join('')}</tbody></table></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 10px">
+      <div>${L('Shipping mode')}<input id="poEdShipMode" value="${esc(sh.mode || '')}" style="${IN}"/></div>
+      <div>${L('Delivery terms')}<input id="poEdDelTerms" value="${esc(sh.deliveryTerms || '')}" style="${IN}"/></div>
+      <div>${L('Payment terms')}<input id="poEdPayTerms" value="${esc(sh.paymentTerms || '')}" style="${IN}"/></div>
+      <div>${L('Delivery date')}<input id="poEdDelDate" type="date" value="${esc(sh.deliveryDate || '')}" style="${IN}"/></div>
+      <div>${L('Discount (Rs.)')}<input id="poEdDiscount" type="number" min="0" value="${esc(po.discount || 0)}" oninput="poEdRecalc()" style="${IN}"/></div></div>
+    <div id="poEdTotals" style="text-align:right;font-size:13px;margin-bottom:10px"></div>
+    ${(sh.edits || []).length ? `<details style="font-size:12px;color:var(--gray-600);margin-bottom:10px"><summary style="cursor:pointer">Pehle ${sh.edits.length} baar edit hua</summary>${sh.edits.slice().reverse().map(e => `<div style="padding:3px 0;border-bottom:1px solid var(--gray-100)">${esc(e.at)} · ${esc(e.by)} — ${inr(e.oldGrand)} → ${inr(e.grand)}${e.changes ? `<div style="color:var(--gray-500)">${esc(e.changes)}</div>` : ''}</div>`).join('')}</details>` : ''}
+    <div id="poEdErr" class="alert error" style="display:none;margin-bottom:8px"></div>
+    <button class="btn btn-green" style="width:100%;justify-content:center;padding:13px;font-size:15px" onclick="savePoEdit(this)">💾 Save + naya PDF</button>`;
+  poEdRecalc();
+}
+function poEdRecalc() {
+  if (!document.getElementById('poEdTotals')) return;
+  let sub = 0, gst = 0;
+  document.querySelectorAll('#poEdBody .po-ed-line').forEach(tr => {
+    const amt = (Number(tr.querySelector('.po-qty').value) || 0) * (Number(tr.querySelector('.po-rate').value) || 0);
+    tr.querySelector('.po-amt').textContent = inr(amt);
+    sub += amt; gst += amt * (Number(tr.querySelector('.po-gst').value) || 0) / 100;
+  });
+  const disc = Number(document.getElementById('poEdDiscount').value) || 0;
+  const intra = poIntra({ gst: document.getElementById('poEdGst').value, state: document.getElementById('poEdState').value });
+  document.getElementById('poEdTotals').innerHTML = `Subtotal <b>${inr(sub)}</b> · ${intra ? 'CGST + SGST' : 'IGST'} <b>${inr(gst)}</b>${disc ? ` · Discount −${inr(disc)}` : ''} · <span style="font-size:15px">Grand Total <b>${inr(sub + gst - disc)}</b></span>`;
+}
+async function savePoEdit(btn) {
+  const po = _poEdit; if (!po) return;
+  const err = document.getElementById('poEdErr'); err.style.display = 'none';
+  const fail = m => { err.textContent = m; err.style.display = 'block'; };
+  const g = id => document.getElementById(id).value.trim();
+  const body = {
+    vendor: { address: g('poEdAddr'), state: g('poEdState'), gst: g('poEdGst'), contact: g('poEdContact'), phone: g('poEdPhone') },
+    lines: [...document.querySelectorAll('#poEdBody .po-ed-line')].map(tr => { const l = po.lines[Number(tr.dataset.i)], q = c => tr.querySelector(c).value.trim();
+      return { indentNo: l.indentNo, itemId: l.itemId, qty: q('.po-qty'), uom: q('.po-uom'), rate: q('.po-rate'), hsn: q('.po-hsn'), gstPct: q('.po-gst') }; }),
+    shipping: { mode: g('poEdShipMode'), deliveryTerms: g('poEdDelTerms'), paymentTerms: g('poEdPayTerms'), deliveryDate: g('poEdDelDate') },
+    discount: g('poEdDiscount')
+  };
+  const restore = btnLoading(btn, 'Saving…');
+  try {
+    const r = await api(`/api/purchase-fms/po/${encodeURIComponent(po.poNumber)}/edit`, 'POST', body);
+    if (r.error) { restore(); return fail(r.error); }
+    btn.innerHTML = '⏳ Naya PDF ban raha hai…';
+    const pdf = await buildPoPdf(r.po);
+    const f = await api(`/api/purchase-fms/po/${encodeURIComponent(po.poNumber)}/edit-pdf`, 'POST', { pdf });
+    restore();
+    if (f.error) return fail(`Badlav save ho gaye, par naya PDF nahi laga: ${f.error} — dobara Save dabao`);
+    pfmsPoLinks[po.poNumber] = f.pdfUrl;
+    document.getElementById('poEdBody').innerHTML = `<div style="text-align:center;padding:18px">
+      <div style="font-size:20px;font-weight:800;color:var(--color-success-text);margin-bottom:6px">✅ ${esc(po.poNumber)} update ho gaya</div>
+      <div style="font-size:13px;color:var(--gray-600);margin-bottom:14px">${esc(r.po.vendor.name)} · Grand Total ${inr(r.po.grand)}<br/>Naya PDF vendor ko dobara bhej dein.</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        <a class="btn btn-outline" href="${esc(f.pdfUrl)}" target="_blank" rel="noopener">📄 Naya PO PDF</a>
+        <a class="btn btn-green" target="_blank" rel="noopener" href="https://wa.me/${esc(String(r.po.vendor.phone || '').replace(/\D/g, '').replace(/^(\d{10})$/, '91$1'))}?text=${encodeURIComponent(`Purchase Order ${po.poNumber} (updated) — ${PO_COMPANY.sign.replace('For ', '')}\n${f.pdfUrl}`)}">📤 Vendor ko WhatsApp</a></div></div>`;
+    setTimeout(() => { if (document.getElementById('page-purchase-fms').classList.contains('active')) loadPurchaseFmsList(); }, 3000);
+  } catch (e) { restore(); fail(e.message || 'PDF error'); }
+}
 async function pfmsDeletePo(poNumber) {
   const reason = await uiPrompt(`${poNumber} delete karna hai? Iske items wapas "Generate PO" me aa jayenge. Reason likho:`, '', { placeholder: 'Duplicate PO / galat rate / galat vendor …' });
   if (reason == null) return;
@@ -22017,7 +22100,8 @@ function renderPurchaseDetailBody(o) {
       ${pfmsPoLinks[o.poNumber] ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         <a class="btn btn-outline btn-sm" href="${esc(pfmsPoLinks[o.poNumber])}" target="_blank" rel="noopener">📄 View PO</a>
         <button class="btn btn-green btn-sm" onclick="sendPoToVendor('${jsArg(o.poNumber)}')">📤 Send PO to vendor (WhatsApp)</button>
-        ${!(o.products || []).some(p => p.receivedQty > 0) ? `<button class="btn btn-outline btn-sm" style="color:var(--color-danger);border-color:var(--color-danger-border)" onclick="pfmsDeletePo('${jsArg(o.poNumber)}')">🗑 Delete PO</button>` : ''}
+        ${!(o.products || []).some(p => p.receivedQty > 0) ? `<button class="btn btn-outline btn-sm" onclick="openPoEdit('${jsArg(o.poNumber)}')">✏️ Edit PO</button>
+        <button class="btn btn-outline btn-sm" style="color:var(--color-danger);border-color:var(--color-danger-border)" onclick="pfmsDeletePo('${jsArg(o.poNumber)}')">🗑 Delete PO</button>` : ''}
       </div>` : ''}
       <div style="${PFMS_FIELD_LABEL_STYLE}">Items (${(o.products||[]).length})</div>
       <div style="margin-bottom:14px">${productsInfoListHtml || '—'}</div>

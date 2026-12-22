@@ -12009,6 +12009,112 @@ app.post('/api/purchase-fms/po/:poNumber/finish', requireAuth, async (req, res) 
   }
 });
 
+// ✏️ Edit an ERP PO (client 2026-12-22: "PO ko edit kr sake"). Only while nothing has been received on it.
+// Vendor name and the items stay (wrong item / vendor = 🗑 Delete PO and make it again); qty / UOM / rate / HSN /
+// GST %, vendor details, shipping terms and discount can change. The PO's own 'ERP PO' rows are rewritten in place
+// (Order Qty there is what Indent FMS / Purchase Fms show as Po Qty) — no row moves. Then the page builds the new
+// PDF and /edit-pdf puts it on Drive and on those rows (Indent FMS' PO link reads it).
+async function erpPoReceivedCheck(sheetsApi, poNumber) {
+  const pf = await sheetsApi.spreadsheets.values.get({ spreadsheetId: PURCHASE_SHEET_ID, range: `'${PURCHASE_TAB}'!B${PURCHASE_DATA_START_ROW}:V`, valueRenderOption: 'UNFORMATTED_VALUE' });
+  const bOff = colToIdx('B');
+  return (pf.data.values || []).some(r => { const get = c => r[colToIdx(c) - bOff]; return String(get('B') || '') === poNumber && (Number(get('S')) > 0 || get('R') || get('U')); });
+}
+app.get('/api/purchase-fms/po/:poNumber/erp', requireAuth, async (req, res) => {
+  try {
+    if (!(await assertIsStepDoer(res, 'purchase_step_doers', PO_STEP_N, req.session.userId, req.session.role))) return;
+    await erpPoTable();
+    const [[po]] = await db.query("SELECT * FROM erp_purchase_orders WHERE po_number=? AND status='done'", [String(req.params.poNumber || '')]);
+    if (!po) return res.status(404).json({ error: 'Ye PO ERP se nahi bana (purana PO) — ise edit nahi kar sakte; galat hai to 🗑 Delete karke naya banao' });
+    const vendor = JSON.parse(po.vendor_json || '{}');
+    res.json({ po: { poNumber: po.po_number, date: String(po.po_date).slice(0, 10), vendor: { ...vendor, name: po.vendor_name }, lines: JSON.parse(po.lines_json || '[]'),
+      shipping: JSON.parse(po.shipping_json || '{}'), discount: Number(po.discount) || 0, pdfUrl: po.pdf_url || '' } });
+  } catch (err) { sendServerError(res, err); }
+});
+app.post('/api/purchase-fms/po/:poNumber/edit', requireAuth, async (req, res) => {
+  try {
+    if (!(await assertIsStepDoer(res, 'purchase_step_doers', PO_STEP_N, req.session.userId, req.session.role))) return;
+    await erpPoTable();
+    const poNumber = String(req.params.poNumber || '');
+    const [[po]] = await db.query("SELECT * FROM erp_purchase_orders WHERE po_number=? AND status='done'", [poNumber]);
+    if (!po) return res.status(404).json({ error: 'Ye PO ERP se nahi bana — edit nahi ho sakta' });
+    const b = req.body || {}, s = (v, n = 255) => String(v == null ? '' : v).trim().slice(0, n);
+    const old = JSON.parse(po.lines_json || '[]');
+    const input = Array.isArray(b.lines) ? b.lines : [];
+    if (input.length !== old.length) return res.status(400).json({ error: 'Items ki ginti badal gayi — page refresh karein' });
+    const lines = [];
+    for (const o of old) {
+      const x = input.find(i => String(i.indentNo) === String(o.indentNo) && String(i.itemId) === String(o.itemId));
+      if (!x) return res.status(400).json({ error: `${o.productName}: line nahi mili — refresh karein` });
+      const qty = Number(x.qty), rate = Number(x.rate), gstPct = x.gstPct === '' || x.gstPct == null ? 18 : Number(x.gstPct);
+      if (!(qty > 0)) return res.status(400).json({ error: `${o.productName}: order qty likhein` });
+      if (!(rate >= 0) || x.rate === '' || x.rate == null) return res.status(400).json({ error: `${o.productName}: rate likhein` });
+      if (!(gstPct >= 0 && gstPct <= 28)) return res.status(400).json({ error: `${o.productName}: GST % sahi nahi` });
+      const amount = Math.round(qty * rate * 100) / 100, gst = Math.round(amount * gstPct) / 100;
+      lines.push({ ...o, uom: s(x.uom, 20) || o.uom, qty, rate, hsn: s(x.hsn, 20), gstPct, amount, gst });
+    }
+    const vOld = JSON.parse(po.vendor_json || '{}'), bv = b.vendor || {};
+    const vendor = { name: po.vendor_name, address: s(bv.address, 500), state: s(bv.state, 60), gst: s(bv.gst, 20).toUpperCase(), contact: s(bv.contact, 120), phone: s(bv.phone, 40) };
+    const shOld = JSON.parse(po.shipping_json || '{}'), bs = b.shipping || {};
+    const shipping = { ...shOld, mode: s(bs.mode, 60) || 'Road Transport', deliveryTerms: s(bs.deliveryTerms, 120) || 'Within 7 Days', paymentTerms: s(bs.paymentTerms, 120) || '30 Days Credit',
+      deliveryDate: /^\d{4}-\d{2}-\d{2}$/.test(bs.deliveryDate || '') ? bs.deliveryDate : '' };
+    const subtotal = Math.round(lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;
+    const gstTotal = Math.round(lines.reduce((a, l) => a + l.gst, 0) * 100) / 100;
+    const discount = Math.max(0, Number(b.discount) || 0);
+    const grand = Math.round((subtotal + gstTotal - discount) * 100) / 100;
+    const sheetsW = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
+    if (await erpPoReceivedCheck(sheetsW, poNumber)) return res.status(400).json({ error: 'Is PO ka maal aa chuka hai (Material Received) — ab edit nahi ho sakta' });
+    // The PO's rows in 'ERP PO', matched line by line (indent + item).
+    const ep = await sheetsW.spreadsheets.values.get({ spreadsheetId: PURCHASE_SHEET_ID, range: `'${ERP_PO_TAB}'!A:M`, valueRenderOption: 'UNFORMATTED_VALUE' });
+    const epRows = (ep.data.values || []).map((r, i) => ({ rn: i + 1, r })).filter(x => x.rn > 1 && String(x.r[1] || '') === poNumber);
+    const data = [];
+    for (const l of lines) {
+      const row = epRows.find(x => String(x.r[2] || '') === String(l.indentNo) && String(x.r[3] == null ? '' : x.r[3]) === String(l.itemId));
+      if (!row) return res.status(409).json({ error: `'${ERP_PO_TAB}' sheet me ${l.productName} (${l.indentNo}) ki line nahi mili — admin se check karwao` });
+      data.push({ range: `'${ERP_PO_TAB}'!F${row.rn}`, values: [[l.qty]] }, { range: `'${ERP_PO_TAB}'!I${row.rn}:L${row.rn}`, values: [[l.uom, l.rate, l.gstPct, l.amount]] });
+    }
+    const edits = Array.isArray(shOld.edits) ? shOld.edits : [];
+    const changed = lines.filter((l, i) => l.qty !== Number(old[i].qty) || l.rate !== Number(old[i].rate) || l.gstPct !== Number(old[i].gstPct)).map(l => {
+      const o = old.find(x => x.indentNo === l.indentNo && String(x.itemId) === String(l.itemId));
+      return `${l.productName}: ${o.qty}×${o.rate}@${o.gstPct}% → ${l.qty}×${l.rate}@${l.gstPct}%`;
+    });
+    shipping.edits = [...edits, { by: req.session.name || String(req.session.userId), at: new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 16).replace('T', ' '),
+      oldGrand: Number(po.grand_total) || 0, grand, changes: changed.join('; ').slice(0, 1000) }].slice(-20);
+    await sheetsW.spreadsheets.values.batchUpdate({ spreadsheetId: PURCHASE_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } });
+    await db.query('UPDATE erp_purchase_orders SET vendor_json=?, lines_json=?, shipping_json=?, subtotal=?, gst_total=?, discount=?, grand_total=? WHERE id=?',
+      [JSON.stringify(vendor), JSON.stringify(lines), JSON.stringify(shipping), subtotal, gstTotal, discount, grand, po.id]);
+    await saveErpVendorDetails(vendor, req.session.userId).catch(e => console.warn('vendor details save:', e.message));
+    console.log(`ERP PO ${poNumber} EDITED by user ${req.session.userId}: ${Number(po.grand_total)} → ${grand}; ${changed.join('; ')}`);
+    res.json({ success: true, po: { poNumber, date: String(po.po_date).slice(0, 10), vendor, lines, shipping, subtotal, gstTotal, discount, grand, intra: poIntraState(vendor) } });
+  } catch (err) {
+    if (err.code === 403) return res.status(400).json({ error: 'Access denied — please share the Purchase FMS sheet with the service account.' });
+    sendServerError(res, err);
+  }
+});
+app.post('/api/purchase-fms/po/:poNumber/edit-pdf', requireAuth, async (req, res) => {
+  try {
+    if (!(await assertIsStepDoer(res, 'purchase_step_doers', PO_STEP_N, req.session.userId, req.session.role))) return;
+    await erpPoTable();
+    const poNumber = String(req.params.poNumber || '');
+    const [[po]] = await db.query("SELECT * FROM erp_purchase_orders WHERE po_number=? AND status='done'", [poNumber]);
+    if (!po) return res.status(404).json({ error: 'PO not found' });
+    const pdf = String((req.body || {}).pdf || '');
+    if (!/^data:application\/pdf;base64,/.test(pdf)) return res.status(400).json({ error: 'PO PDF missing' });
+    const url = await uploadDocToDrive(pdf, `${po.po_number}-${String(po.vendor_name).replace(/[^\w ]+/g, '').slice(0, 40)}-edited`, { public: true });
+    const m = /[?&]id=([\w-]+)/.exec(url);
+    const pdfUrl = m ? `https://drive.google.com/file/d/${m[1]}/view` : url.replace(/#pdf$/, '');
+    const sheetsW = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']);
+    const ep = await sheetsW.spreadsheets.values.get({ spreadsheetId: PURCHASE_SHEET_ID, range: `'${ERP_PO_TAB}'!B:B` });
+    const rns = (ep.data.values || []).map((r, i) => ({ rn: i + 1, b: String(r[0] || '') })).filter(x => x.rn > 1 && x.b === poNumber).map(x => x.rn);
+    if (rns.length) await sheetsW.spreadsheets.values.batchUpdate({ spreadsheetId: PURCHASE_SHEET_ID, requestBody: { valueInputOption: 'RAW',
+      data: rns.map(rn => ({ range: `'${ERP_PO_TAB}'!G${rn}`, values: [[pdfUrl]] })) } });
+    await db.query('UPDATE erp_purchase_orders SET pdf_url=? WHERE id=?', [pdfUrl, po.id]);
+    res.json({ success: true, pdfUrl });
+  } catch (err) {
+    if (err.code === 403) return res.status(400).json({ error: 'Access denied — please share the Purchase FMS sheet with the service account.' });
+    sendServerError(res, err);
+  }
+});
+
 // Delete a duplicate / wrong ERP PO (client list 2026-11-18 #1). Only while nothing has been received on it.
 // 'Purchase Fms' A:K is a QUERY in PO order, so the PO's rows vanish and every later PO moves up — the typed
 // follow-up (M:P) and receive (R:V) cells of those rows are deleted with shift-up IN THE SAME batchUpdate as
