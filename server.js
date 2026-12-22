@@ -10509,6 +10509,61 @@ async function o2dDeliveryTable() {
     marked_by INT, marked_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   _o2dDelivOk = true;
 }
+// 📈 Order · Dispatch · Collection per day (client voice note 2026-12-22: "O2D mai tab — order kitne value ke aaye,
+// dispatch kitne hue, collection kitna hua, teeno compare; date | order | dispatch | collection; weekly / monthly sort").
+// Order = O2D order date, items not cancelled; Dispatch = Load Goods done that day, at the bill amount (else item value);
+// cancelled + replacement orders left out (not a sale). Collection = Tally Receipt vouchers that day (as 5AS);
+// a day Tally has nothing for keeps the app's own entries (Collection FMS cash / online + cheques passed).
+app.get('/api/o2d-fms/odc', requireAuth, async (req, res) => {
+  try {
+    if (!(req.session.role === 'admin' || await hasPageGrant(req, 'md-summary') || await hasPageGrant(req, 'gross-profit') || await canAccessPriceCatalogue(req)))
+      return res.status(403).json({ error: 'Is report ka access nahi hai' });
+    const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    const [[{ today }]] = await db.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') AS today");
+    let from = isYmd(req.query.from) ? req.query.from : ymdAddDays(today, -30), to = isYmd(req.query.to) ? req.query.to : today;
+    if (from > to) [from, to] = [to, from];
+    const days = {};
+    const D = d => days[d] = days[d] || { date: d, order: 0, orders: 0, dispatch: 0, dispatches: 0, tally: 0, app: 0 };
+    const inR = d => d && d >= from && d <= to;
+    const skip = e => { if (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_FIELD_ERROR') return [[]]; throw e; };
+    await collectPayTable();
+    const [orders, [pays], [chqs], vouchers] = await Promise.all([
+      getO2dOrders(),
+      db.query("SELECT DATE_FORMAT(paid_on,'%Y-%m-%d') AS d, amount FROM collect_payments WHERE source='cheque-fms' AND paid_on BETWEEN ? AND ?", [from, to]).catch(skip),
+      db.query("SELECT DATE_FORMAT(clearance_at,'%Y-%m-%d') AS d, amount FROM cheques WHERE clearance='Pass' AND cancelled_at IS NULL AND clearance_at >= ? AND clearance_at < DATE_ADD(?, INTERVAL 1 DAY)", [from, to]).catch(skip),
+      getLedgerVouchers().catch(e => { console.warn('odc tally:', e.message); return null; })
+    ]);
+    const dispIdx = O2D_STEPS.findIndex(s => s.n === O2D_DISPATCH_STEP);
+    const isRepl = o => o.orderType === 'replacement';
+    for (const o of orders) {
+      if (o.cancelled || isRepl(o)) continue;
+      const items = (o.products || []).filter(p => !p.cancelled).reduce((a, p) => a + (Number(p.rate) || 0) * (Number(p.qty) || 0), 0);
+      const od = String(o.timestamp || '').slice(0, 10);
+      if (inR(od)) { const r = D(od); r.order += items; r.orders++; }
+      const st = o.steps && o.steps[dispIdx];
+      const dd = st && st.actual && !/^no$/i.test(String(st.status || '')) ? String(st.actual).slice(0, 10) : '';
+      if (inR(dd)) { const r = D(dd); r.dispatch += Number(o.amount) > 0 ? Number(o.amount) : items; r.dispatches++; }
+    }
+    pays.forEach(p => { if (inR(p.d)) D(p.d).app += Number(p.amount) || 0; });
+    chqs.forEach(c => { if (inR(c.d)) D(c.d).app += Number(c.amount) || 0; });
+    let tallyUpTo = '';
+    if (vouchers) Object.values(vouchers.byKey).forEach(x => {
+      if (!/^receipt$/i.test(String(x.vchType).trim())) return;
+      const all = x.legs.filter(l => l.amount < 0).reduce((a, l) => a - l.amount, 0); // Dr legs = money in
+      const d = all > 0 && parseAnyDate(x.date);
+      if (!d) return;
+      const ymd = toIsoDate(d);
+      if (ymd > tallyUpTo) tallyUpTo = ymd;
+      if (inR(ymd)) D(ymd).tally += all;
+    });
+    const rows = Object.values(days).sort((a, b) => b.date.localeCompare(a.date)).map(r => {
+      const src = r.tally > 0 ? 'tally' : r.app > 0 ? 'app' : '';
+      return { date: r.date, order: Math.round(r.order), orders: r.orders, dispatch: Math.round(r.dispatch), dispatches: r.dispatches,
+        collection: Math.round(src === 'tally' ? r.tally : r.app), collectionSrc: src };
+    });
+    res.json({ from, to, today, tallyUpTo, rows });
+  } catch (err) { sendServerError(res, err); }
+});
 app.get('/api/o2d-fms/deliveries', requireAuth, async (req, res) => {
   try {
     await o2dDeliveryTable();

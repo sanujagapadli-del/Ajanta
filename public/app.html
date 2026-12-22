@@ -2431,6 +2431,7 @@ body.sb-pinned .sb-pin{color:#ff8a85;}
         <div class="tab" id="o2dViewPC" onclick="switchO2dView('pc',this)">PC View</div>
         <div class="tab" id="o2dViewDelivery" onclick="switchO2dView('delivery',this)">🚚 Delivery Tracking</div>
         <div class="tab" id="o2dViewPending" onclick="switchO2dView('pending',this)">⏳ Pending / Stock kam</div>
+        <div class="tab" id="o2dViewOdc" onclick="switchO2dView('odc',this)">📈 Order · Dispatch · Collection</div>
         <div class="tab" id="o2dViewReports" onclick="switchO2dView('reports',this)">📊 Reports</div>
         <div class="tab" id="o2dViewBillsReceivable" onclick="switchO2dView('bills',this)">💰 Bills Receivable</div>
       </div>
@@ -15897,7 +15898,7 @@ function switchO2dView(view, el) {
   o2dPage = 1;
   document.querySelectorAll('#page-o2d-fms .tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
-  document.getElementById('o2dSearchWrap').style.display = (view === 'reports' || view === 'dealers' || view === 'bills') ? 'none' : '';
+  document.getElementById('o2dSearchWrap').style.display = (view === 'reports' || view === 'dealers' || view === 'bills' || view === 'odc') ? 'none' : '';
   // New Order / Refresh / Step Doers / WhatsApp Group only make sense while
   // actually working the FMS grid — everywhere else (PC View, Reports,
   // Dealers, Bills Receivable) they're just clutter above the tabs.
@@ -15912,7 +15913,64 @@ function renderO2dActiveView() {
   if (o2dView === 'bills') return renderBillsReceivableView();
   if (o2dView === 'delivery') return renderO2dDeliveryView();
   if (o2dView === 'pending') return renderO2dPendingItemsView();
+  if (o2dView === 'odc') return renderO2dOdcView();
   return renderO2dReportsView();
+}
+
+// 📈 Order · Dispatch · Collection (client voice note 2026-12-22): per day / week / month, three values side by side.
+let o2dOdc = null, o2dOdcGroup = 'day', o2dOdcFrom = '', o2dOdcTo = '';
+async function loadO2dOdc() {
+  const wrap = document.getElementById('o2dListWrap');
+  wrap.innerHTML = '<div class="empty ui-skel" aria-busy="true">Loading…</div>';
+  if (!o2dOdcTo) { o2dOdcTo = stockTodayYmd(); const d = new Date(o2dOdcTo + 'T00:00:00'); d.setDate(d.getDate() - 30); o2dOdcFrom = o2dReportsFmtDate(d); }
+  const r = await api(`/api/o2d-fms/odc?from=${o2dOdcFrom}&to=${o2dOdcTo}`);
+  o2dOdc = r && !r.error ? r : { error: (r && r.error) || 'Load nahi hua' };
+  if (o2dView === 'odc') renderO2dOdcView();
+}
+function o2dOdcRows() {
+  const mon = ymd => { const d = new Date(ymd + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return o2dReportsFmtDate(d); };
+  const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const g = {};
+  (o2dOdc.rows || []).forEach(x => {
+    let k, label;
+    if (o2dOdcGroup === 'week') { k = mon(x.date); const e = new Date(k + 'T00:00:00'); e.setDate(e.getDate() + 6); label = `${fmtDateDMY(k)} – ${fmtDateDMY(o2dReportsFmtDate(e))}`; }
+    else if (o2dOdcGroup === 'month') { k = x.date.slice(0, 7); label = `${MN[+k.slice(5) - 1]} ${k.slice(0, 4)}`; }
+    else { k = x.date; label = `${fmtDateDMY(k)} <span style="color:var(--gray-400);font-size:11px">${DY[new Date(k + 'T00:00:00').getDay()]}</span>`; }
+    const r = g[k] = g[k] || { k, label, order: 0, orders: 0, dispatch: 0, dispatches: 0, collection: 0, src: new Set() };
+    r.order += x.order; r.orders += x.orders; r.dispatch += x.dispatch; r.dispatches += x.dispatches; r.collection += x.collection;
+    if (x.collectionSrc) r.src.add(x.collectionSrc);
+  });
+  return Object.values(g).sort((a, b) => b.k.localeCompare(a.k));
+}
+function renderO2dOdcView() {
+  const wrap = document.getElementById('o2dListWrap');
+  if (!o2dOdc) { loadO2dOdc(); return; }
+  const gb = (k, l) => `<button class="btn btn-sm ${o2dOdcGroup === k ? 'btn-primary' : 'btn-outline'}" onclick="o2dOdcGroup='${k}';renderO2dOdcView()">${l}</button>`;
+  const bar = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 16px;border-bottom:1px solid var(--gray-200)">
+      ${gb('day', 'Daily')}${gb('week', 'Weekly')}${gb('month', 'Monthly')}
+      <span style="margin-left:8px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px">
+        <input type="date" value="${esc(o2dOdcFrom)}" onchange="o2dOdcFrom=this.value;loadO2dOdc()" style="padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px"/> to
+        <input type="date" value="${esc(o2dOdcTo)}" onchange="o2dOdcTo=this.value;loadO2dOdc()" style="padding:6px 8px;border:1.5px solid var(--gray-200);border-radius:8px"/></span>
+      <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="exportO2dOdc()">⬇ Excel</button></div>`;
+  if (o2dOdc.error) { wrap.innerHTML = bar + `<div class="empty">⚠️ ${esc(o2dOdc.error)}</div>`; return; }
+  const rows = o2dOdcRows();
+  const tot = rows.reduce((t, r) => ({ order: t.order + r.order, orders: t.orders + r.orders, dispatch: t.dispatch + r.dispatch, dispatches: t.dispatches + r.dispatches, collection: t.collection + r.collection }), { order: 0, orders: 0, dispatch: 0, dispatches: 0, collection: 0 });
+  const cell = (v, n, unit) => `<td style="text-align:right;white-space:nowrap">${v ? `<b>${inr(v)}</b>` : '<span style="color:var(--gray-300)">—</span>'}${n ? `<div style="font-size:11px;color:var(--gray-500)">${n} ${unit}</div>` : ''}</td>`;
+  const srcTag = r => r.src.has('app') ? `<div style="font-size:10.5px;color:var(--color-warning)" title="Tally me is din ka receipt nahi mila — app ki entries (cash / online / cheque pass)">app entry${r.src.has('tally') ? ' + Tally' : ''}</div>` : '';
+  wrap.innerHTML = bar + (rows.length ? `<table style="font-size:13px"><thead><tr><th>${o2dOdcGroup === 'day' ? 'Date' : o2dOdcGroup === 'week' ? 'Week (Mon–Sun)' : 'Month'}</th>
+      <th style="text-align:right">Order value</th><th style="text-align:right">Dispatch value</th><th style="text-align:right">Collection</th></tr></thead><tbody>
+      <tr style="background:var(--gray-50);font-weight:700"><td>Total</td>${cell(tot.order, tot.orders, 'orders')}${cell(tot.dispatch, tot.dispatches, 'dispatch')}${cell(tot.collection)}</tr>
+      ${rows.map(r => `<tr><td style="white-space:nowrap">${r.label}</td>${cell(r.order, r.orders, r.orders === 1 ? 'order' : 'orders')}${cell(r.dispatch, r.dispatches, 'dispatch')}
+        <td style="text-align:right;white-space:nowrap">${r.collection ? `<b>${inr(r.collection)}</b>` : '<span style="color:var(--gray-300)">—</span>'}${srcTag(r)}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="empty">Is range me kuch nahi</div>')
+    + `<div style="font-size:11.5px;color:var(--gray-500);padding:10px 16px;line-height:1.5"><b>Order</b> = order ki date pe items ki value (cancel / replacement chhod ke) · <b>Dispatch</b> = Load Goods jis din hua, bill amount · <b>Collection</b> = Tally ke Receipt voucher${o2dOdc.tallyUpTo ? ` (Tally ${esc(fmtDateDMY(o2dOdc.tallyUpTo))} tak synced)` : ''}; jis din Tally me kuch nahi, us din app ki entry.</div>`;
+}
+function exportO2dOdc() {
+  if (!o2dOdc || o2dOdc.error) return;
+  const strip = s => String(s).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  csvDownload([[o2dOdcGroup === 'day' ? 'Date' : o2dOdcGroup === 'week' ? 'Week' : 'Month', 'Order value', 'Orders', 'Dispatch value', 'Dispatches', 'Collection', 'Collection source'],
+    ...o2dOdcRows().map(r => [strip(r.label), r.order, r.orders, r.dispatch, r.dispatches, r.collection, [...r.src].join(' + ')])], `order-dispatch-collection-${o2dOdcFrom}-to-${o2dOdcTo}.csv`);
 }
 
 // ⏳ Pending Items (client 2026-11-14: "dealer ne 5 item ka order diya, 4 dispatch hue, 1 unavailable karke
